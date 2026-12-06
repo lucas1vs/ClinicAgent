@@ -28,7 +28,9 @@ Quando uma regra mudar, atualize este arquivo no mesmo PR que muda o código.
 
 - **Antecedência mínima:** 5 horas.
 - **Antecedência máxima:** 30 dias.
-- **Dados obrigatórios para marcar:** nome e CPF. O e-mail é opcional; quando informado, o paciente recebe o convite do Google Agenda.
+- **Dados obrigatórios para marcar:** nome, CPF e e-mail. O e-mail é confirmado com um código de 6 dígitos (válido por 5 minutos, até 5 tentativas erradas, reenvio a cada 1 minuto e no máximo 5 vezes) antes da primeira marcação. O paciente também recebe o convite do Google Agenda nesse e-mail.
+- **CPF:** validado pelos dígitos verificadores e único no sistema. Se o CPF já tiver cadastro, a resposta é só "fale com a clínica", sem dizer de quem é.
+- **Dependentes menores:** cadastrados pelo responsável já confirmado, sem e-mail próprio. Dependentes adultos aprovam pelo próprio WhatsApp (entra com a integração do WhatsApp).
 - O CPF é guardado criptografado, com HMAC para busca, como já está no domínio.
 - **Reserva temporária:** ao escolher um horário, a consulta nasce como `Pending` e o horário fica reservado por **30 minutos** aguardando a confirmação do paciente na conversa.
   - Se o paciente confirma, a consulta vira `Confirmed`.
@@ -96,6 +98,6 @@ Enquanto a conversa estiver com um humano, a IA não responde naquela conversa.
 
 - Dados de saúde são sensíveis. Na primeira conversa, antes de pedir o CPF, a IA envia o aviso abaixo e só continua se o paciente aceitar. O aceite fica registrado com data e hora.
 
-  > Para agendar, vou precisar do seu nome, CPF e, se quiser, e-mail. Esses dados são usados só para identificar você e organizar seus atendimentos na {nome da clínica}, e ficam guardados com segurança. Você pode pedir a qualquer momento para ver, corrigir ou apagar seus dados. Podemos continuar?
+  > Para agendar, vou precisar do seu nome, CPF e e-mail. Esses dados são usados só para identificar você e organizar seus atendimentos na {nome da clínica}, e ficam guardados com segurança. Você pode pedir a qualquer momento para ver, corrigir ou apagar seus dados. Podemos continuar?
 - O CPF não aparece em logs nem nas mensagens enviadas à IA.
 - Pedido de exclusão de dados: a IA registra e passa para a clínica, que conclui manualmente.

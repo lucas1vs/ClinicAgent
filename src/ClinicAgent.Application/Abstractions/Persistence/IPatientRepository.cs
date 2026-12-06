@@ -6,5 +6,9 @@ public interface IPatientRepository
 {
     Task<Patient?> GetByIdAsync(Guid patientId);
 
+    Task<Patient?> GetByCpfHmacAsync(string cpfHmac);
+
+    Task AddAsync(Patient patient);
+
     Task SaveChangesAsync();
 }

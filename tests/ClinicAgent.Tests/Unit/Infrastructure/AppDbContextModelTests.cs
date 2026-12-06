@@ -29,6 +29,7 @@ public class AppDbContextModelTests
         Assert.NotNull(context.Model.FindEntityType(typeof(Clinic)));
         Assert.NotNull(context.Model.FindEntityType(typeof(Service)));
         Assert.NotNull(context.Model.FindEntityType(typeof(WorkingHours)));
+        Assert.NotNull(context.Model.FindEntityType(typeof(EmailVerification)));
         Assert.NotNull(context.Model.FindEntityType(typeof(ScheduleBlock)));
     }
 

@@ -1,4 +1,6 @@
+using ClinicAgent.Application.Abstractions.Services;
 using ClinicAgent.Infrastructure.Persistence.Context;
+using ClinicAgent.Tests.Unit.Application.UseCases;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Data.Sqlite;
@@ -14,12 +16,22 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
 {
     private readonly SqliteConnection _connection = new("Data Source=:memory:");
 
+    public FakeEmailService Email { get; } = new();
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Testing");
 
+        // Chaves só de teste; em produção vêm de user-secrets ou variáveis de ambiente.
+        builder.UseSetting("Security:VerificationCodeSecret", new string('t', 32));
+        builder.UseSetting("Security:CpfHmacKey", Convert.ToBase64String(new byte[32]));
+        builder.UseSetting("Security:CpfEncryptionKey", Convert.ToBase64String(Enumerable.Repeat((byte)7, 32).ToArray()));
+
         builder.ConfigureServices(services =>
         {
+            services.RemoveAll<IEmailService>();
+            services.AddSingleton<IEmailService>(Email);
+
             services.RemoveAll<DbContextOptions<AppDbContext>>();
             services.RemoveAll<DbContextOptions>();
             services.RemoveAll<IDbContextOptionsConfiguration<AppDbContext>>();

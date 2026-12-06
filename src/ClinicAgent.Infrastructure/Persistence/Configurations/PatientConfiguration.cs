@@ -41,6 +41,8 @@ public class PatientConfiguration : IEntityTypeConfiguration<Patient>
 
         builder.Property(p => p.BirthDate);
 
+        builder.Property(p => p.PrivacyAcceptedAt);
+
         builder.Ignore(p => p.IsEmailVerified);
 
         builder.Property(p => p.CreatedAt)

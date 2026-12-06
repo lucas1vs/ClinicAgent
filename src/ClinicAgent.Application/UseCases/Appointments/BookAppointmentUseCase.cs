@@ -56,7 +56,10 @@ public class BookAppointmentUseCase
         if (!await _authorizationRepository.IsContactAuthorizedAsync(patient.PatientId, command.ContactId))
             throw new InvalidOperationException("Este contato não está autorizado a marcar para o paciente.");
 
-        if (!patient.IsEmailVerified)
+        // Dependente menor é marcado pelo responsável, que já confirmou o próprio e-mail.
+        var today = DateOnly.FromDateTime(_timeProvider.GetUtcNow().UtcDateTime);
+
+        if (!patient.IsEmailVerified && !patient.IsMinor(today))
             throw new InvalidOperationException("O e-mail do paciente precisa ser confirmado antes de marcar.");
 
         var professional = await _professionalRepository.GetByIdWithWorkingHoursAsync(command.ProfessionalId)

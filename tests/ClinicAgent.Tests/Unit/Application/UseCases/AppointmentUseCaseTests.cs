@@ -57,6 +57,24 @@ public class AppointmentUseCaseTests
     }
 
     [Fact]
+    public async Task Book_MinorDependentWithoutEmail_ShouldSucceed()
+    {
+        await using var ctx = await CreateAsync();
+        var child = new Patient("Pedro", "Silva", "hmac-pedro", "encrypted-pedro");
+        child.SetBirthDate(new DateOnly(2018, 3, 2), Monday);
+        var authorization = new PatientContactAuthorization(child.PatientId, ctx.Contact.ContactId, ctx.Contact.ContactId);
+        authorization.Accept();
+        ctx.Context.AddRange(child, authorization);
+        await ctx.Context.SaveChangesAsync();
+
+        var appointment = await ctx.Book.ExecuteAsync(new BookAppointmentCommand(
+            child.PatientId, ctx.Contact.ContactId, ctx.Professional.ProfessionalId,
+            ctx.Service.ServiceId, Local(Tuesday, 9)));
+
+        Assert.Equal(child.PatientId, appointment.PatientId);
+    }
+
+    [Fact]
     public async Task Book_FromUnauthorizedContact_ShouldFail()
     {
         await using var ctx = await CreateAsync();
