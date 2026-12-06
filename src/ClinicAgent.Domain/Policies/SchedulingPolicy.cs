@@ -18,6 +18,9 @@ public static class SchedulingPolicy
     // Intervalo entre os horários oferecidos.
     public static readonly TimeSpan SlotInterval = TimeSpan.FromMinutes(30);
 
+    // Intervalo livre obrigatório antes e depois de cada consulta (e de cada evento do Google Agenda).
+    public static readonly TimeSpan AppointmentGap = TimeSpan.FromMinutes(10);
+
     // Quando o lembrete é enviado.
     public static readonly TimeSpan ReminderLeadTime = TimeSpan.FromHours(24);
 }

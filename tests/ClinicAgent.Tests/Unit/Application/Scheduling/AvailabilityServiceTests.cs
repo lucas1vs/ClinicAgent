@@ -66,7 +66,9 @@ public class AvailabilityServiceTests
         Assert.DoesNotContain(slots, s => s.StartUtc == Local(Tuesday, 8, 30));
         Assert.DoesNotContain(slots, s => s.StartUtc == Local(Tuesday, 9));
         Assert.DoesNotContain(slots, s => s.StartUtc == Local(Tuesday, 9, 30));
-        Assert.Contains(slots, s => s.StartUtc == Local(Tuesday, 10));
+        // 10:00 fica livre só depois do intervalo de 10 minutos.
+        Assert.DoesNotContain(slots, s => s.StartUtc == Local(Tuesday, 10));
+        Assert.Contains(slots, s => s.StartUtc == Local(Tuesday, 10, 30));
     }
 
     [Fact]
@@ -92,7 +94,8 @@ public class AvailabilityServiceTests
 
         Assert.DoesNotContain(slots, s => s.StartUtc == Local(Tuesday, 14));
         Assert.DoesNotContain(slots, s => s.StartUtc == Local(Tuesday, 13, 30));
-        Assert.Contains(slots, s => s.StartUtc == Local(Tuesday, 15));
+        Assert.DoesNotContain(slots, s => s.StartUtc == Local(Tuesday, 15));
+        Assert.Contains(slots, s => s.StartUtc == Local(Tuesday, 15, 30));
     }
 
     [Fact]
@@ -106,5 +109,18 @@ public class AvailabilityServiceTests
         var slots = await ctx.Availability.GetAvailableSlotsAsync(ctx.Professional, ctx.Service, Tuesday, Tuesday);
 
         Assert.Empty(slots);
+    }
+
+    [Fact]
+    public async Task SlotEndingRightBeforeAppointment_ShouldBeBlockedByGap()
+    {
+        await using var ctx = await CreateAsync();
+        await ctx.BookAsync(Local(Tuesday, 15));
+
+        var slots = await ctx.Availability.GetAvailableSlotsAsync(ctx.Professional, ctx.Service, Tuesday, Tuesday);
+
+        // 14:00 terminaria às 15:00, sem os 10 minutos de intervalo.
+        Assert.DoesNotContain(slots, s => s.StartUtc == Local(Tuesday, 14));
+        Assert.Contains(slots, s => s.StartUtc == Local(Tuesday, 13, 30));
     }
 }
