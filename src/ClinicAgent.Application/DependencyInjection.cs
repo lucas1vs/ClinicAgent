@@ -1,5 +1,12 @@
+using ClinicAgent.Application.Services.Scheduling;
+using ClinicAgent.Application.UseCases.Appointments;
+using ClinicAgent.Application.UseCases.Clinics;
+using ClinicAgent.Application.UseCases.Professionals;
+using ClinicAgent.Application.UseCases.Schedule;
+using ClinicAgent.Application.UseCases.Services;
 using FluentValidation;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace ClinicAgent.Application;
 
@@ -11,6 +18,38 @@ public static class DependencyInjection
         // Validators
         services.AddValidatorsFromAssembly(
             typeof(DependencyInjection).Assembly);
+
+        // Relógio (substituível nos testes)
+        services.TryAddSingleton(TimeProvider.System);
+
+        // Agenda
+        services.AddScoped<AvailabilityService>();
+        services.AddScoped<CalendarSync>();
+
+        // Clinic Use Cases
+        services.AddScoped<CreateClinicUseCase>();
+        services.AddScoped<UpdateClinicUseCase>();
+
+        // Service Use Cases
+        services.AddScoped<CreateServiceUseCase>();
+        services.AddScoped<UpdateServiceUseCase>();
+
+        // Professional Use Cases
+        services.AddScoped<CreateProfessionalUseCase>();
+        services.AddScoped<UpdateWorkingHoursUseCase>();
+        services.AddScoped<SetGoogleCalendarUseCase>();
+
+        // Appointment Use Cases
+        services.AddScoped<GetAvailableSlotsUseCase>();
+        services.AddScoped<BookAppointmentUseCase>();
+        services.AddScoped<ConfirmAppointmentUseCase>();
+        services.AddScoped<CancelAppointmentUseCase>();
+        services.AddScoped<CancelAppointmentByClinicUseCase>();
+        services.AddScoped<RescheduleAppointmentUseCase>();
+
+        // Schedule Use Cases
+        services.AddScoped<BlockScheduleUseCase>();
+        services.AddScoped<RemoveScheduleBlockUseCase>();
 
         return services;
     }
