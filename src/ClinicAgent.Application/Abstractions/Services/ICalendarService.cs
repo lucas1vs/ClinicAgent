@@ -1,0 +1,31 @@
+namespace ClinicAgent.Application.Abstractions.Services;
+
+public sealed record BusyPeriod(DateTime StartUtc, DateTime EndUtc);
+
+// Agenda externa (Google Agenda) do profissional.
+public interface ICalendarService
+{
+    Task<IReadOnlyList<BusyPeriod>> GetBusyPeriodsAsync(
+        string calendarId,
+        DateTime fromUtc,
+        DateTime toUtc,
+        CancellationToken cancellationToken = default);
+
+    // Retorna o id do evento criado.
+    Task<string> CreateEventAsync(
+        string calendarId,
+        CalendarEvent calendarEvent,
+        CancellationToken cancellationToken = default);
+
+    Task DeleteEventAsync(
+        string calendarId,
+        string eventId,
+        CancellationToken cancellationToken = default);
+}
+
+public sealed record CalendarEvent(
+    string Title,
+    string? Description,
+    DateTime StartUtc,
+    DateTime EndUtc,
+    string? AttendeeEmail);

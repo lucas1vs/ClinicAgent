@@ -58,7 +58,8 @@ public class Appointment
         Guid professionalId,
         Guid serviceId,
         DateTime startAt,
-        DateTime endAt)
+        DateTime endAt,
+        DateTime? createdAtUtc = null)
     {
         if (patientId == Guid.Empty)
             throw new ArgumentException("O paciente é obrigatório.");
@@ -89,7 +90,7 @@ public class Appointment
         EndAt = endAt;
 
         Status = AppointmentStatus.Pending;
-        CreatedAt = DateTime.UtcNow;
+        CreatedAt = createdAtUtc ?? DateTime.UtcNow;
         HoldExpiresAt = CreatedAt.Add(HoldDuration);
     }
 

@@ -1,0 +1,178 @@
+using ClinicAgent.Application.Abstractions.Services;
+using ClinicAgent.Application.Services.Scheduling;
+using ClinicAgent.Application.UseCases.Appointments;
+using ClinicAgent.Application.UseCases.Schedule;
+using ClinicAgent.Domain.Entities;
+using ClinicAgent.Domain.Enums;
+using ClinicAgent.Infrastructure.Persistence.Context;
+using ClinicAgent.Infrastructure.Persistence.Repositories;
+using ClinicAgent.Tests.Unit.Infrastructure.Persistence;
+using Microsoft.Extensions.Time.Testing;
+
+namespace ClinicAgent.Tests.Unit.Application.Scheduling;
+
+// Cenário padrão: clínica em São Paulo (UTC-3), profissional de seg a sex,
+// 08:00-12:00 e 13:00-18:00, serviço de 60 minutos.
+// "Agora" é segunda, 07/12/2026, 09:00 em São Paulo (12:00 UTC).
+public sealed class SchedulingTestContext : IAsyncDisposable
+{
+    public static readonly DateOnly Monday = new(2026, 12, 7);
+    public static readonly DateOnly Tuesday = Monday.AddDays(1);
+
+    private readonly SqliteTestDatabase _database;
+
+    public AppDbContext Context => _database.Context;
+    public FakeTimeProvider Time { get; }
+    public FakeCalendarService Calendar { get; } = new();
+    public FakeNotificationService Notifications { get; } = new();
+
+    public Clinic Clinic { get; private set; } = null!;
+    public Professional Professional { get; private set; } = null!;
+    public Service Service { get; private set; } = null!;
+    public Patient Patient { get; private set; } = null!;
+    public Contact Contact { get; private set; } = null!;
+
+    private SchedulingTestContext(SqliteTestDatabase database)
+    {
+        _database = database;
+        Time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 7, 12, 0, 0, TimeSpan.Zero));
+    }
+
+    public static async Task<SchedulingTestContext> CreateAsync()
+    {
+        var context = new SchedulingTestContext(await SqliteTestDatabase.CreateAsync());
+        await context.SeedAsync();
+        return context;
+    }
+
+    private async Task SeedAsync()
+    {
+        Clinic = new Clinic("Clínica Bem Estar", "+5511000000000", "Rua A, 100");
+        Professional = new Professional(Clinic.ClinicId, "Ana", "Souza", "Estética", "ana@clinica.com");
+        Professional.SetGoogleCalendarId("agenda-ana");
+
+        foreach (var day in new[] { DayOfWeek.Monday, DayOfWeek.Tuesday, DayOfWeek.Wednesday, DayOfWeek.Thursday, DayOfWeek.Friday })
+        {
+            Professional.AddWorkingHours(day, new TimeOnly(8, 0), new TimeOnly(12, 0));
+            Professional.AddWorkingHours(day, new TimeOnly(13, 0), new TimeOnly(18, 0));
+        }
+
+        Service = new Service(Clinic.ClinicId, "Limpeza de pele", 60, 150m);
+
+        Patient = new Patient("Maria", "Silva", "hmac", "encrypted");
+        Patient.SetEmail("maria@email.com");
+        Patient.MarkEmailAsVerified();
+
+        Contact = new Contact("+5511999999999");
+
+        var authorization = new PatientContactAuthorization(Patient.PatientId, Contact.ContactId, null);
+        authorization.Accept();
+
+        Context.AddRange(Clinic, Professional, Service, Patient, Contact, authorization);
+        await Context.SaveChangesAsync();
+    }
+
+    // Converte um horário de São Paulo para UTC.
+    public static DateTime Local(DateOnly date, int hour, int minute = 0) =>
+        DateTime.SpecifyKind(date.ToDateTime(new TimeOnly(hour, minute)).AddHours(3), DateTimeKind.Utc);
+
+    public AvailabilityService Availability => new(
+        new ClinicRepository(Context),
+        new ProfessionalRepository(Context),
+        new AppointmentRepository(Context),
+        new ScheduleBlockRepository(Context),
+        Calendar,
+        Time);
+
+    public CalendarSync CalendarSync => new(Calendar);
+
+    public BookAppointmentUseCase Book => new(
+        new PatientRepository(Context),
+        new PatientContactAuthorizationRepository(Context),
+        new ProfessionalRepository(Context),
+        new ServiceRepository(Context),
+        new AppointmentRepository(Context),
+        Availability,
+        Time);
+
+    public ConfirmAppointmentUseCase Confirm => new(
+        new AppointmentRepository(Context),
+        new PatientContactAuthorizationRepository(Context),
+        new PatientRepository(Context),
+        new ProfessionalRepository(Context),
+        new ServiceRepository(Context),
+        CalendarSync,
+        Time);
+
+    public CancelAppointmentUseCase Cancel => new(
+        new AppointmentRepository(Context),
+        new PatientContactAuthorizationRepository(Context),
+        CalendarSync,
+        Time);
+
+    public RescheduleAppointmentUseCase Reschedule => new(
+        new AppointmentRepository(Context),
+        new PatientContactAuthorizationRepository(Context),
+        new PatientRepository(Context),
+        new ProfessionalRepository(Context),
+        new ServiceRepository(Context),
+        new ClinicRepository(Context),
+        Availability,
+        CalendarSync,
+        Time);
+
+    public BlockScheduleUseCase BlockSchedule => new(
+        new ProfessionalRepository(Context),
+        new ScheduleBlockRepository(Context),
+        new AppointmentRepository(Context),
+        CalendarSync,
+        Notifications);
+
+    public Task<Appointment> BookAsync(DateTime startUtc) =>
+        Book.ExecuteAsync(new BookAppointmentCommand(
+            Patient.PatientId, Contact.ContactId, Professional.ProfessionalId, Service.ServiceId, startUtc));
+
+    public async Task<Appointment> BookAndConfirmAsync(DateTime startUtc)
+    {
+        var appointment = await BookAsync(startUtc);
+        return await Confirm.ExecuteAsync(appointment.AppointmentId, Contact.ContactId);
+    }
+
+    public ValueTask DisposeAsync() => _database.DisposeAsync();
+}
+
+public sealed class FakeCalendarService : ICalendarService
+{
+    public List<BusyPeriod> Busy { get; } = [];
+    public Dictionary<string, CalendarEvent> Events { get; } = [];
+
+    public Task<IReadOnlyList<BusyPeriod>> GetBusyPeriodsAsync(
+        string calendarId, DateTime fromUtc, DateTime toUtc, CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<BusyPeriod>>(
+            Busy.Concat(Events.Values.Select(e => new BusyPeriod(e.StartUtc, e.EndUtc))).ToList());
+
+    public Task<string> CreateEventAsync(
+        string calendarId, CalendarEvent calendarEvent, CancellationToken cancellationToken = default)
+    {
+        var id = Guid.NewGuid().ToString("N");
+        Events[id] = calendarEvent;
+        return Task.FromResult(id);
+    }
+
+    public Task DeleteEventAsync(string calendarId, string eventId, CancellationToken cancellationToken = default)
+    {
+        Events.Remove(eventId);
+        return Task.CompletedTask;
+    }
+}
+
+public sealed class FakeNotificationService : IPatientNotificationService
+{
+    public List<Guid> CancelledByClinic { get; } = [];
+
+    public Task NotifyAppointmentCancelledByClinicAsync(Guid appointmentId, CancellationToken cancellationToken = default)
+    {
+        CancelledByClinic.Add(appointmentId);
+        return Task.CompletedTask;
+    }
+}
