@@ -146,14 +146,28 @@ public sealed class FakeCalendarService : ICalendarService
     public List<BusyPeriod> Busy { get; } = [];
     public Dictionary<string, CalendarEvent> Events { get; } = [];
 
+    // Simula o Google Agenda fora do ar.
+    public bool Unavailable { get; set; }
+
+    private void ThrowIfUnavailable()
+    {
+        if (Unavailable)
+            throw new CalendarUnavailableException("Google Agenda fora do ar (teste).");
+    }
+
     public Task<IReadOnlyList<BusyPeriod>> GetBusyPeriodsAsync(
-        string calendarId, DateTime fromUtc, DateTime toUtc, CancellationToken cancellationToken = default) =>
-        Task.FromResult<IReadOnlyList<BusyPeriod>>(
+        string calendarId, DateTime fromUtc, DateTime toUtc, CancellationToken cancellationToken = default)
+    {
+        ThrowIfUnavailable();
+
+        return Task.FromResult<IReadOnlyList<BusyPeriod>>(
             Busy.Concat(Events.Values.Select(e => new BusyPeriod(e.StartUtc, e.EndUtc))).ToList());
+    }
 
     public Task<string> CreateEventAsync(
         string calendarId, CalendarEvent calendarEvent, CancellationToken cancellationToken = default)
     {
+        ThrowIfUnavailable();
         var id = Guid.NewGuid().ToString("N");
         Events[id] = calendarEvent;
         return Task.FromResult(id);
@@ -161,6 +175,7 @@ public sealed class FakeCalendarService : ICalendarService
 
     public Task DeleteEventAsync(string calendarId, string eventId, CancellationToken cancellationToken = default)
     {
+        ThrowIfUnavailable();
         Events.Remove(eventId);
         return Task.CompletedTask;
     }

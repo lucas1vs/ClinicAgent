@@ -1,3 +1,4 @@
+using ClinicAgent.Application.Abstractions.Services;
 using ClinicAgent.Application.UseCases.Appointments;
 using ClinicAgent.Domain.Entities;
 using ClinicAgent.Domain.Enums;
@@ -135,6 +136,42 @@ public class AppointmentUseCaseTests
         Assert.Equal(AppointmentStatus.Cancelled, appointment.Status);
         Assert.Equal(CancellationSource.Patient, appointment.CancelledBy);
         Assert.Empty(ctx.Calendar.Events);
+    }
+
+    [Fact]
+    public async Task Confirm_WhenGoogleIsDown_ShouldConfirmWithoutEvent()
+    {
+        await using var ctx = await CreateAsync();
+        var appointment = await ctx.BookAsync(Local(Tuesday, 9));
+        ctx.Calendar.Unavailable = true;
+
+        var confirmed = await ctx.Confirm.ExecuteAsync(appointment.AppointmentId, ctx.Contact.ContactId);
+
+        Assert.Equal(AppointmentStatus.Confirmed, confirmed.Status);
+        Assert.Null(confirmed.GoogleEventId);
+    }
+
+    [Fact]
+    public async Task Cancel_WhenGoogleIsDown_ShouldCancelAndKeepEventForRetry()
+    {
+        await using var ctx = await CreateAsync();
+        var appointment = await ctx.BookAndConfirmAsync(Local(Tuesday, 9));
+        ctx.Calendar.Unavailable = true;
+
+        await ctx.Cancel.ExecuteAsync(appointment.AppointmentId, ctx.Contact.ContactId);
+
+        var cancelled = await ctx.Context.Appointments.SingleAsync();
+        Assert.Equal(AppointmentStatus.Cancelled, cancelled.Status);
+        Assert.NotNull(cancelled.GoogleEventId);
+    }
+
+    [Fact]
+    public async Task Book_WhenGoogleIsDown_ShouldFailInsteadOfRiskingDoubleBooking()
+    {
+        await using var ctx = await CreateAsync();
+        ctx.Calendar.Unavailable = true;
+
+        await Assert.ThrowsAsync<CalendarUnavailableException>(() => ctx.BookAsync(Local(Tuesday, 9)));
     }
 
     [Fact]

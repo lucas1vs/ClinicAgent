@@ -29,3 +29,11 @@ public sealed record CalendarEvent(
     DateTime StartUtc,
     DateTime EndUtc,
     string? AttendeeEmail);
+
+// O Google Agenda não respondeu ou recusou a operação.
+public sealed class CalendarUnavailableException : Exception
+{
+    public CalendarUnavailableException(string message) : base(message)
+    {
+    }
+}

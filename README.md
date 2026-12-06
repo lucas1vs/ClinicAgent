@@ -109,6 +109,8 @@ ClinicAgent/
 
    Não troque as chaves do CPF depois de cadastrar pacientes: sem a chave antiga não dá para ler os CPFs gravados.
 
+   Google Agenda (opcional; sem ele o sistema usa só os horários do banco). Veja [Configurar o Google Agenda](#configurar-o-google-agenda).
+
 4. Aplique as migrations:
 
    ```bash
@@ -133,6 +135,41 @@ ClinicAgent/
    dotnet test
    ```
 
+## Configurar o Google Agenda
+
+O sistema lê os horários ocupados da agenda do profissional e cria um evento para cada consulta confirmada
+(com convite para o e-mail do paciente). A forma recomendada é o OAuth da conta Google dona da agenda:
+
+1. No [Google Cloud Console](https://console.cloud.google.com/), crie um projeto e ative a **Google Calendar API**.
+2. Em **Tela de consentimento OAuth**, escolha "Externo", preencha o básico e adicione o e-mail da agenda como usuário de teste.
+   Depois clique em **Publicar app** (em produção): no modo de teste o Google expira o acesso em 7 dias.
+3. Em **Credenciais > Criar credenciais > ID do cliente OAuth**, tipo "Aplicativo da Web",
+   com o URI de redirecionamento `https://developers.google.com/oauthplayground`.
+4. No [OAuth Playground](https://developers.google.com/oauthplayground), na engrenagem marque
+   "Use your own OAuth credentials" e cole o Client ID e o Client Secret. No campo de escopos digite
+   `https://www.googleapis.com/auth/calendar.events`, autorize com a conta da agenda e clique em
+   "Exchange authorization code for tokens". Copie o **Refresh token**.
+5. Guarde as credenciais:
+
+   ```bash
+   cd src/ClinicAgent.API
+   dotnet user-secrets set "GoogleCalendar:ClientId" "..."
+   dotnet user-secrets set "GoogleCalendar:ClientSecret" "..."
+   dotnet user-secrets set "GoogleCalendar:RefreshToken" "..."
+   ```
+
+6. Vincule a agenda ao profissional: `PUT /api/professionals/{id}/google-calendar` com
+   `{ "googleCalendarId": "primary" }` (ou o e-mail/ID de outra agenda da mesma conta).
+7. Teste: crie um evento qualquer na agenda e consulte `GET /api/professionals/{id}/availability`;
+   o horário dele não deve aparecer como livre. Ao confirmar uma consulta, o evento aparece na agenda.
+
+Alternativa: uma conta de serviço (`GoogleCalendar:ServiceAccountKeyPath` com o caminho do JSON da chave),
+com a agenda compartilhada com o e-mail da conta de serviço ("Fazer alterações nos eventos").
+É mais simples, mas o Google não deixa conta de serviço convidar pessoas, então o paciente não recebe convite.
+
+Se o Google ficar fora do ar, marcar e ver horários falha com 503 (para não arriscar marcação dupla),
+mas confirmar e cancelar continuam funcionando e o evento é ajustado depois.
+
 ## Roadmap
 
 - [x] Modelagem das entidades e relacionamentos
@@ -144,7 +181,7 @@ ClinicAgent/
 - [x] Testes automatizados das regras de domínio
 - [ ] Integração com o WhatsApp
 - [ ] Interpretação de mensagens com IA (Meta)
-- [ ] Integração com o Google Calendar
+- [x] Integração com o Google Calendar
 
 ## Autor
 
