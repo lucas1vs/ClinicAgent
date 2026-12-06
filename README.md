@@ -46,13 +46,26 @@ Qualquer transição fora dessas regras lança `InvalidOperationException`, e as
 
 O projeto é organizado em camadas:
 
+```text
+ClinicAgent/
+├── src/
+│   ├── ClinicAgent.Domain/          Entidades, enums e regras de negócio
+│   ├── ClinicAgent.Application/     Casos de uso, abstrações e validadores
+│   ├── ClinicAgent.Infrastructure/  Persistência (EF Core) e serviços externos
+│   └── ClinicAgent.API/             Endpoints, configuração e injeção de dependência
+├── tests/
+│   └── ClinicAgent.Tests/           Testes automatizados (xUnit)
+├── ClinicAgent.sln
+└── README.md
+```
+
 | Projeto | Responsabilidade |
 |---------|------------------|
-| `ClinicAgent` | Ponto de entrada da aplicação (API) |
-| `ClinicAgent.Application` | Casos de uso, serviços e validadores |
-| `ClinicAgent.Domain` | Entidades, enums, exceções e regras de negócio |
-| `ClinicAgent.Infrastructure` | Acesso a dados (EF Core), configurações das entidades, repositórios e migrations |
-| `ClinicAgent.Tests` | Projeto de testes |
+| `ClinicAgent.Domain` | `Entities/` e `Enums/`. As regras de transição de estado ficam dentro das entidades. |
+| `ClinicAgent.Application` | `Abstractions/Persistence` (interfaces de repositório), `Abstractions/Services` (IA, WhatsApp etc.), `UseCases/<Funcionalidade>` e `Validators/`. |
+| `ClinicAgent.Infrastructure` | `Persistence/Context`, `Persistence/Configurations`, `Persistence/Migrations`, `Persistence/Repositories` e `Services/<Integração>`. |
+| `ClinicAgent.API` | `Controllers/`, `DTOs/<Funcionalidade>` e `Program.cs`. |
+| `ClinicAgent.Tests` | `Unit/Domain`, `Unit/Application` e `Unit/Infrastructure`, com SQLite em memória para testes de persistência. |
 
 ### Entidades principais
 
@@ -75,18 +88,26 @@ O projeto é organizado em camadas:
    cd ClinicAgent
    ```
 
-2. Ajuste a connection string em `ClinicAgent/appsettings.json` para o seu SQL Server.
+2. Ajuste a connection string em `src/ClinicAgent.API/appsettings.json` para o seu SQL Server.
 
 3. Aplique as migrations:
 
    ```bash
-   dotnet ef database update --project ClinicAgent.Infrastructure --startup-project ClinicAgent
+   dotnet ef database update --project src/ClinicAgent.Infrastructure --startup-project src/ClinicAgent.API
    ```
 
 4. Execute a aplicação:
 
    ```bash
-   dotnet run --project ClinicAgent
+   dotnet run --project src/ClinicAgent.API
+   ```
+
+   Em desenvolvimento, o Swagger fica disponível e `GET /health/database` confirma a conexão com o banco.
+
+5. Rode os testes:
+
+   ```bash
+   dotnet test
    ```
 
 ## Roadmap
@@ -96,7 +117,7 @@ O projeto é organizado em camadas:
 - [x] Banco de dados com EF Core e SQL Server (migrations)
 - [x] Fluxo de autorização de contatos vinculados ao paciente
 - [ ] Endpoints da API para pacientes, profissionais e agendamentos
-- [ ] Testes automatizados das regras de domínio
+- [x] Testes automatizados das regras de domínio
 - [ ] Integração com o WhatsApp
 - [ ] Interpretação de mensagens com IA
 - [ ] Integração com o Google Calendar
