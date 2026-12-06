@@ -8,10 +8,24 @@ namespace ClinicAgent.Tests.Unit.Infrastructure.Calendar;
 
 public class GoogleCalendarServiceTests
 {
-    private sealed class FakeTokenProvider : IGoogleAccessTokenProvider
+    private sealed class FakeTokenProvider(bool canInvite) : IGoogleAccessTokenProvider
     {
-        public Task<string> GetAccessTokenAsync(CancellationToken cancellationToken) => Task.FromResult("token-teste");
+        public List<Guid> Professionals { get; } = [];
+
+        public Task<GoogleAccessToken> GetAccessTokenAsync(Guid professionalId, CancellationToken cancellationToken)
+        {
+            Professionals.Add(professionalId);
+            return Task.FromResult(new GoogleAccessToken("token-teste", canInvite));
+        }
     }
+
+    private sealed class FailingTokenProvider : IGoogleAccessTokenProvider
+    {
+        public Task<GoogleAccessToken> GetAccessTokenAsync(Guid professionalId, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("invalid_grant");
+    }
+
+    private static readonly Guid ProfessionalId = Guid.NewGuid();
 
     private sealed class FakeHandler : HttpMessageHandler
     {
@@ -34,17 +48,15 @@ public class GoogleCalendarServiceTests
         }
     }
 
-    private static readonly GoogleCalendarOptions OAuth = new()
-    {
-        ClientId = "id", ClientSecret = "secret", RefreshToken = "refresh"
-    };
+    // OAuth (conta conectada pela clínica) pode convidar; conta de serviço não.
+    private const bool OAuth = true;
+    private const bool ServiceAccount = false;
 
-    private static readonly GoogleCalendarOptions ServiceAccount = new() { ServiceAccountKeyPath = "/chave.json" };
-
-    private static (GoogleCalendarService Service, FakeHandler Handler) Create(GoogleCalendarOptions options)
+    private static (GoogleCalendarService Service, FakeHandler Handler) Create(bool canInvite)
     {
         var handler = new FakeHandler();
-        var service = new GoogleCalendarService(new HttpClient(handler), new FakeTokenProvider(), options);
+        var service = new GoogleCalendarService(
+            new HttpClient(handler), new FakeTokenProvider(canInvite), new GoogleCalendarOptions());
         return (service, handler);
     }
 
@@ -76,7 +88,7 @@ public class GoogleCalendarServiceTests
         }
         """);
 
-        var busy = await service.GetBusyPeriodsAsync("agenda@clinica.com", From, To);
+        var busy = await service.GetBusyPeriodsAsync(ProfessionalId, "agenda@clinica.com", From, To);
 
         Assert.Equal(2, busy.Count);
         Assert.Equal(new BusyPeriod(new DateTime(2026, 12, 8, 12, 0, 0, DateTimeKind.Utc), new DateTime(2026, 12, 8, 13, 30, 0, DateTimeKind.Utc)), busy[0]);
@@ -97,7 +109,7 @@ public class GoogleCalendarServiceTests
         var (service, handler) = Create(OAuth);
         handler.Enqueue(HttpStatusCode.OK, """{ "id": "evento-1" }""");
 
-        var id = await service.CreateEventAsync("agenda", new CalendarEvent(
+        var id = await service.CreateEventAsync(ProfessionalId, "agenda", new CalendarEvent(
             "Limpeza de pele - Maria Silva", "Agendado pelo ClinicAgent.",
             new DateTime(2026, 12, 8, 12, 0, 0, DateTimeKind.Utc),
             new DateTime(2026, 12, 8, 13, 0, 0, DateTimeKind.Utc),
@@ -121,7 +133,7 @@ public class GoogleCalendarServiceTests
         var (service, handler) = Create(ServiceAccount);
         handler.Enqueue(HttpStatusCode.OK, """{ "id": "evento-1" }""");
 
-        await service.CreateEventAsync("agenda", new CalendarEvent(
+        await service.CreateEventAsync(ProfessionalId, "agenda", new CalendarEvent(
             "Consulta", null, From, From.AddHours(1), "maria@email.com"));
 
         var request = Assert.Single(handler.Requests);
@@ -135,7 +147,7 @@ public class GoogleCalendarServiceTests
         var (service, handler) = Create(OAuth);
         handler.Enqueue(HttpStatusCode.Gone);
 
-        await service.DeleteEventAsync("agenda", "evento-1");
+        await service.DeleteEventAsync(ProfessionalId, "agenda", "evento-1");
 
         Assert.Equal(HttpMethod.Delete, Assert.Single(handler.Requests).Method);
     }
@@ -147,6 +159,30 @@ public class GoogleCalendarServiceTests
         handler.Enqueue(HttpStatusCode.Forbidden, """{ "error": { "message": "sem permissão" } }""");
 
         await Assert.ThrowsAsync<CalendarUnavailableException>(() =>
-            service.GetBusyPeriodsAsync("agenda", From, To));
+            service.GetBusyPeriodsAsync(ProfessionalId, "agenda", From, To));
+    }
+
+    [Fact]
+    public async Task ShouldAskTokenForTheProfessional()
+    {
+        var handler = new FakeHandler();
+        var tokens = new FakeTokenProvider(true);
+        var service = new GoogleCalendarService(new HttpClient(handler), tokens, new GoogleCalendarOptions());
+        handler.Enqueue(HttpStatusCode.OK, """{ "items": [] }""");
+
+        await service.GetBusyPeriodsAsync(ProfessionalId, "primary", From, To);
+
+        Assert.Equal([ProfessionalId], tokens.Professionals);
+        Assert.Contains("calendars/primary/events", Assert.Single(handler.Requests).Uri.ToString());
+    }
+
+    [Fact]
+    public async Task RevokedAccess_ShouldBecomeCalendarUnavailableException()
+    {
+        var service = new GoogleCalendarService(
+            new HttpClient(new FakeHandler()), new FailingTokenProvider(), new GoogleCalendarOptions());
+
+        await Assert.ThrowsAsync<CalendarUnavailableException>(() =>
+            service.GetBusyPeriodsAsync(ProfessionalId, "primary", From, To));
     }
 }

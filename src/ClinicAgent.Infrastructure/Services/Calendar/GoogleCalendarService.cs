@@ -22,7 +22,6 @@ public sealed class GoogleCalendarService : ICalendarService
 
     private readonly HttpClient _httpClient;
     private readonly IGoogleAccessTokenProvider _tokenProvider;
-    private readonly bool _sendInvites;
 
     public GoogleCalendarService(
         HttpClient httpClient,
@@ -31,19 +30,17 @@ public sealed class GoogleCalendarService : ICalendarService
     {
         _httpClient = httpClient;
         _tokenProvider = tokenProvider;
-
-        // Conta de serviço não pode convidar pessoas; só o OAuth da dona da agenda pode.
-        _sendInvites = options.UsesOAuth;
-
         _httpClient.BaseAddress ??= new Uri(options.ApiBaseUrl);
     }
 
     public async Task<IReadOnlyList<BusyPeriod>> GetBusyPeriodsAsync(
+        Guid professionalId,
         string calendarId,
         DateTime fromUtc,
         DateTime toUtc,
         CancellationToken cancellationToken = default)
     {
+        var token = await GetTokenAsync(professionalId, cancellationToken);
         var busy = new List<BusyPeriod>();
         string? pageToken = null;
 
@@ -55,7 +52,7 @@ public sealed class GoogleCalendarService : ICalendarService
                       "&singleEvents=true&maxResults=250" +
                       (pageToken is null ? "" : $"&pageToken={Uri.EscapeDataString(pageToken)}");
 
-            using var request = await CreateRequestAsync(HttpMethod.Get, url, cancellationToken);
+            using var request = CreateRequest(HttpMethod.Get, url, token);
             using var response = await SendAsync(request, cancellationToken);
             await EnsureSuccessAsync(response, "ler a agenda", cancellationToken);
 
@@ -84,11 +81,15 @@ public sealed class GoogleCalendarService : ICalendarService
     }
 
     public async Task<string> CreateEventAsync(
+        Guid professionalId,
         string calendarId,
         CalendarEvent calendarEvent,
         CancellationToken cancellationToken = default)
     {
-        var invite = _sendInvites && !string.IsNullOrWhiteSpace(calendarEvent.AttendeeEmail);
+        var token = await GetTokenAsync(professionalId, cancellationToken);
+
+        // Conta de serviço não pode convidar pessoas; só o login da dona da agenda pode.
+        var invite = token.CanInvite && !string.IsNullOrWhiteSpace(calendarEvent.AttendeeEmail);
 
         var body = new EventItem
         {
@@ -106,7 +107,7 @@ public sealed class GoogleCalendarService : ICalendarService
         var url = $"calendars/{Uri.EscapeDataString(calendarId)}/events" +
                   (invite ? "?sendUpdates=all" : "");
 
-        using var request = await CreateRequestAsync(HttpMethod.Post, url, cancellationToken);
+        using var request = CreateRequest(HttpMethod.Post, url, token);
         request.Content = JsonContent.Create(body, options: JsonOptions);
 
         using var response = await SendAsync(request, cancellationToken);
@@ -118,14 +119,17 @@ public sealed class GoogleCalendarService : ICalendarService
     }
 
     public async Task DeleteEventAsync(
+        Guid professionalId,
         string calendarId,
         string eventId,
         CancellationToken cancellationToken = default)
     {
-        var url = $"calendars/{Uri.EscapeDataString(calendarId)}/events/{Uri.EscapeDataString(eventId)}" +
-                  (_sendInvites ? "?sendUpdates=all" : "");
+        var token = await GetTokenAsync(professionalId, cancellationToken);
 
-        using var request = await CreateRequestAsync(HttpMethod.Delete, url, cancellationToken);
+        var url = $"calendars/{Uri.EscapeDataString(calendarId)}/events/{Uri.EscapeDataString(eventId)}" +
+                  (token.CanInvite ? "?sendUpdates=all" : "");
+
+        using var request = CreateRequest(HttpMethod.Delete, url, token);
         using var response = await SendAsync(request, cancellationToken);
 
         // Evento já apagado direto na agenda: nada a fazer.
@@ -142,24 +146,28 @@ public sealed class GoogleCalendarService : ICalendarService
         item.End is not null &&
         item.ExtendedProperties?.Private?.ContainsKey(OwnEventMarker) != true;
 
-    private async Task<HttpRequestMessage> CreateRequestAsync(
-        HttpMethod method, string url, CancellationToken cancellationToken)
+    private static HttpRequestMessage CreateRequest(HttpMethod method, string url, GoogleAccessToken token)
     {
         var request = new HttpRequestMessage(method, url);
-        string token;
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token.Token);
+        return request;
+    }
 
+    private async Task<GoogleAccessToken> GetTokenAsync(Guid professionalId, CancellationToken cancellationToken)
+    {
         try
         {
-            token = await _tokenProvider.GetAccessTokenAsync(cancellationToken);
+            return await _tokenProvider.GetAccessTokenAsync(professionalId, cancellationToken);
+        }
+        catch (CalendarUnavailableException)
+        {
+            throw;
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            request.Dispose();
+            // Ex.: a clínica removeu o acesso direto na conta Google (invalid_grant).
             throw new CalendarUnavailableException($"Não foi possível autenticar no Google Agenda: {exception.Message}");
         }
-
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        return request;
     }
 
     // Falha de rede ou de autenticação vira CalendarUnavailableException.

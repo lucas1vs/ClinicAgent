@@ -36,12 +36,14 @@ services:
       Security__VerificationCodeSecret: ${VERIFICATION_CODE_SECRET:-dev-only-verification-secret-0123456789abcdef}
       Security__CpfHmacKey: ${CPF_HMAC_KEY:-ZGV2LW9ubHktY3BmLWhtYWMta2V5LTAxMjM0NTY3ODk=}
       Security__CpfEncryptionKey: ${CPF_ENCRYPTION_KEY:-ZGV2LW9ubHktY3BmLWFlcy1rZXktMDEyMzQ1Njc4OWE=}
+      Security__TokenEncryptionKey: ${TOKEN_ENCRYPTION_KEY:-ZGV2LW9ubHktdG9rZW4tYWVzLWtleS0wMTIzNDU2Nzg=}
       Email__GmailAddress: ${GMAIL_ADDRESS:-domingoslucas81@gmail.com}
       Email__GmailAppPassword: ${GMAIL_APP_PASSWORD:-}
       Email__SenderName: ${EMAIL_SENDER_NAME:-ClinicAgent}
       GoogleCalendar__ClientId: ${GOOGLE_CLIENT_ID:-}
       GoogleCalendar__ClientSecret: ${GOOGLE_CLIENT_SECRET:-}
       GoogleCalendar__RefreshToken: ${GOOGLE_REFRESH_TOKEN:-}
+      GoogleCalendar__RedirectUri: ${GOOGLE_REDIRECT_URI:-}
 
 volumes:
   sqlserver-data:

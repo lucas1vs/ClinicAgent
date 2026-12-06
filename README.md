@@ -129,6 +129,8 @@ senha `ClinicAgent.Dev123`, marcando "Trust server certificate".
    # Chaves do CPF: HMAC para busca e AES-GCM para guardar o número (32 bytes em Base64)
    dotnet user-secrets set "Security:CpfHmacKey" "$(openssl rand -base64 32)"
    dotnet user-secrets set "Security:CpfEncryptionKey" "$(openssl rand -base64 32)"
+   # Criptografia do acesso de cada clínica ao Google Agenda (32 bytes em Base64)
+   dotnet user-secrets set "Security:TokenEncryptionKey" "$(openssl rand -base64 32)"
    # Envio do código por e-mail (Gmail com senha de app). Sem isso, em desenvolvimento
    # o código aparece no log da aplicação em vez de ir por e-mail.
    dotnet user-secrets set "Email:GmailAddress" "seu-email@gmail.com"
@@ -195,30 +197,50 @@ Essa rota só existe em desenvolvimento. Sem a senha de app, o código do cadast
 ## Configurar o Google Agenda
 
 O sistema lê os horários ocupados da agenda do profissional e cria um evento para cada consulta confirmada
-(com convite para o e-mail do paciente). A forma recomendada é o OAuth da conta Google dona da agenda:
+(com convite para o e-mail do paciente). Cada clínica conecta a **própria** conta Google pelo fluxo
+"Conectar Google Agenda"; o acesso fica guardado criptografado no banco, um por profissional.
+
+### 1. Criar o app no Google Cloud (uma vez só, serve para todas as clínicas)
 
 1. No [Google Cloud Console](https://console.cloud.google.com/), crie um projeto e ative a **Google Calendar API**.
-2. Em **Tela de consentimento OAuth**, escolha "Externo", preencha o básico e adicione o e-mail da agenda como usuário de teste.
-   Depois clique em **Publicar app** (em produção): no modo de teste o Google expira o acesso em 7 dias.
-3. Em **Credenciais > Criar credenciais > ID do cliente OAuth**, tipo "Aplicativo da Web",
-   com o URI de redirecionamento `https://developers.google.com/oauthplayground`.
-4. No [OAuth Playground](https://developers.google.com/oauthplayground), na engrenagem marque
-   "Use your own OAuth credentials" e cole o Client ID e o Client Secret. No campo de escopos digite
-   `https://www.googleapis.com/auth/calendar.events`, autorize com a conta da agenda e clique em
-   "Exchange authorization code for tokens". Copie o **Refresh token**.
-5. Guarde as credenciais:
+2. Em **Google Auth Platform > Branding / Público-alvo** (tela de consentimento), escolha "Externo",
+   preencha nome do app e e-mail de suporte. Enquanto estiver testando, adicione em **Usuários de teste**
+   as contas Google que vão conectar (no modo de teste o acesso expira em 7 dias).
+3. Em **Acesso a dados (Escopos)**, adicione `.../auth/calendar.events`, `openid` e `email`.
+4. Em **Clientes > Criar cliente**, tipo "Aplicativo da Web", com estes URIs de redirecionamento autorizados:
+   - `http://localhost:5064/api/google-calendar/callback` (Visual Studio)
+   - `http://localhost:8080/api/google-calendar/callback` (Docker)
+   - em produção, o endereço público, ex.: `https://api.suaclinica.com.br/api/google-calendar/callback`
+5. Guarde o Client ID e o Client Secret (nunca no repositório):
 
    ```bash
    cd src/ClinicAgent.API
    dotnet user-secrets set "GoogleCalendar:ClientId" "..."
    dotnet user-secrets set "GoogleCalendar:ClientSecret" "..."
-   dotnet user-secrets set "GoogleCalendar:RefreshToken" "..."
    ```
 
-6. Vincule a agenda ao profissional: `PUT /api/professionals/{id}/google-calendar` com
-   `{ "googleCalendarId": "primary" }` (ou o e-mail/ID de outra agenda da mesma conta).
-7. Teste: crie um evento qualquer na agenda e consulte `GET /api/professionals/{id}/availability`;
+   No Docker, coloque `GOOGLE_CLIENT_ID` e `GOOGLE_CLIENT_SECRET` no arquivo `.env`.
+
+Para vender para clínicas, publique o app (**Público-alvo > Publicar app**). Como a agenda é um escopo
+sensível, o Google pede a verificação do app (política de privacidade e domínio próprio); sem ela a clínica
+vê um aviso de "app não verificado" e o app fica limitado a 100 contas.
+
+### 2. Conectar a agenda de uma clínica
+
+1. `GET /api/professionals/{id}/google-calendar/connect` devolve `authorizationUrl`.
+2. A clínica abre esse link, entra com a conta Google dela e autoriza. O link vale 15 minutos.
+3. O Google volta para `/api/google-calendar/callback`, que mostra "Agenda conectada!".
+   A agenda principal da conta (`primary`) passa a ser usada.
+4. `GET /api/professionals/{id}/google-calendar` mostra a conta conectada.
+   `PUT` no mesmo endereço escolhe outra agenda da conta; `DELETE` desconecta e revoga o acesso.
+5. Teste: crie um evento qualquer na agenda e consulte `GET /api/professionals/{id}/availability`;
    o horário dele não deve aparecer como livre. Ao confirmar uma consulta, o evento aparece na agenda.
+
+Se a clínica remover o acesso direto na conta Google, ver horários desse profissional passa a dar 503
+até ela conectar de novo.
+
+Modo antigo (uma clínica só): `GoogleCalendar:RefreshToken` com o token de uma conta fixa, usada por
+quem ainda não conectou.
 
 Alternativa: uma conta de serviço (`GoogleCalendar:ServiceAccountKeyPath` com o caminho do JSON da chave),
 com a agenda compartilhada com o e-mail da conta de serviço ("Fazer alterações nos eventos").

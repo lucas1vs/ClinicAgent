@@ -6,14 +6,14 @@ namespace ClinicAgent.Infrastructure.Services.Calendar;
 public class NullCalendarService : ICalendarService
 {
     public Task<IReadOnlyList<BusyPeriod>> GetBusyPeriodsAsync(
-        string calendarId, DateTime fromUtc, DateTime toUtc, CancellationToken cancellationToken = default) =>
+        Guid professionalId, string calendarId, DateTime fromUtc, DateTime toUtc, CancellationToken cancellationToken = default) =>
         Task.FromResult<IReadOnlyList<BusyPeriod>>([]);
 
     public Task<string> CreateEventAsync(
-        string calendarId, CalendarEvent calendarEvent, CancellationToken cancellationToken = default) =>
+        Guid professionalId, string calendarId, CalendarEvent calendarEvent, CancellationToken cancellationToken = default) =>
         Task.FromResult($"local-{Guid.NewGuid():N}");
 
     public Task DeleteEventAsync(
-        string calendarId, string eventId, CancellationToken cancellationToken = default) =>
+        Guid professionalId, string calendarId, string eventId, CancellationToken cancellationToken = default) =>
         Task.CompletedTask;
 }

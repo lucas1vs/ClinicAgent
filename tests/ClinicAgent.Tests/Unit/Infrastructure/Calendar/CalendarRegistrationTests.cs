@@ -38,4 +38,16 @@ public class CalendarRegistrationTests
 
         Assert.IsType<GoogleCalendarService>(service);
     }
+
+    [Fact]
+    public void WithOnlyClient_ShouldUseGoogleCalendarForConnectedClinics()
+    {
+        var service = Resolve(new()
+        {
+            ["GoogleCalendar:ClientId"] = "id",
+            ["GoogleCalendar:ClientSecret"] = "secret"
+        });
+
+        Assert.IsType<GoogleCalendarService>(service);
+    }
 }

@@ -147,6 +147,7 @@ public class AvailabilityService
         if (professional.GoogleCalendarId is not null)
         {
             var googleBusy = await _calendarService.GetBusyPeriodsAsync(
+                professional.ProfessionalId,
                 professional.GoogleCalendarId, fromUtc, toUtc, cancellationToken);
 
             // Os eventos criados pelo próprio sistema já aparecem como consulta;

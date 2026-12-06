@@ -40,6 +40,10 @@ public static class DependencyInjection
         services.AddScoped<CreateProfessionalUseCase>();
         services.AddScoped<UpdateWorkingHoursUseCase>();
         services.AddScoped<SetGoogleCalendarUseCase>();
+        services.AddScoped<StartGoogleCalendarConnectionUseCase>();
+        services.AddScoped<CompleteGoogleCalendarConnectionUseCase>();
+        services.AddScoped<GetGoogleCalendarStatusUseCase>();
+        services.AddScoped<DisconnectGoogleCalendarUseCase>();
 
         // Appointment Use Cases
         services.AddScoped<GetAvailableSlotsUseCase>();
