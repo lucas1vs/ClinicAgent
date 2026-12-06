@@ -36,7 +36,7 @@ services:
       Security__VerificationCodeSecret: ${VERIFICATION_CODE_SECRET:-dev-only-verification-secret-0123456789abcdef}
       Security__CpfHmacKey: ${CPF_HMAC_KEY:-ZGV2LW9ubHktY3BmLWhtYWMta2V5LTAxMjM0NTY3ODk=}
       Security__CpfEncryptionKey: ${CPF_ENCRYPTION_KEY:-ZGV2LW9ubHktY3BmLWFlcy1rZXktMDEyMzQ1Njc4OWE=}
-      Email__GmailAddress: ${GMAIL_ADDRESS:-}
+      Email__GmailAddress: ${GMAIL_ADDRESS:-domingoslucas81@gmail.com}
       Email__GmailAppPassword: ${GMAIL_APP_PASSWORD:-}
       Email__SenderName: ${EMAIL_SENDER_NAME:-ClinicAgent}
       GoogleCalendar__ClientId: ${GOOGLE_CLIENT_ID:-}
