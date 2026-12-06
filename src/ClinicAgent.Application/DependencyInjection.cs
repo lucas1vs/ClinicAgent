@@ -1,6 +1,7 @@
 using ClinicAgent.Application.Services.Scheduling;
 using ClinicAgent.Application.UseCases.Appointments;
 using ClinicAgent.Application.UseCases.Clinics;
+using ClinicAgent.Application.UseCases.Patients;
 using ClinicAgent.Application.UseCases.Professionals;
 using ClinicAgent.Application.UseCases.Schedule;
 using ClinicAgent.Application.UseCases.Services;
@@ -46,6 +47,12 @@ public static class DependencyInjection
         services.AddScoped<CancelAppointmentUseCase>();
         services.AddScoped<CancelAppointmentByClinicUseCase>();
         services.AddScoped<RescheduleAppointmentUseCase>();
+
+        // Patient Use Cases
+        services.AddScoped<RegisterPatientUseCase>();
+        services.AddScoped<VerifyPatientEmailUseCase>();
+        services.AddScoped<ResendPatientEmailCodeUseCase>();
+        services.AddScoped<RegisterDependentUseCase>();
 
         // Schedule Use Cases
         services.AddScoped<BlockScheduleUseCase>();

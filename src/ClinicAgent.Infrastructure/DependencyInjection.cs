@@ -3,7 +3,9 @@ using ClinicAgent.Application.Abstractions.Services;
 using ClinicAgent.Infrastructure.Persistence.Context;
 using ClinicAgent.Infrastructure.Persistence.Repositories;
 using ClinicAgent.Infrastructure.Services.Calendar;
+using ClinicAgent.Infrastructure.Services.Email;
 using ClinicAgent.Infrastructure.Services.Notifications;
+using ClinicAgent.Infrastructure.Services.Security;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -28,6 +30,32 @@ public static class DependencyInjection
         services.AddScoped<IScheduleBlockRepository, ScheduleBlockRepository>();
         services.AddScoped<IPatientRepository, PatientRepository>();
         services.AddScoped<IPatientContactAuthorizationRepository, PatientContactAuthorizationRepository>();
+        services.AddScoped<IContactRepository, ContactRepository>();
+        services.AddScoped<IEmailVerificationRepository, EmailVerificationRepository>();
+
+        // Segurança: as chaves vêm de user-secrets ou variáveis de ambiente, nunca do repositório.
+        // São lidas só quando um serviço é usado, para a API subir mesmo sem elas configuradas.
+        services.AddSingleton<IVerificationCodeService>(_ =>
+            new VerificationCodeService(RequireSetting(configuration, "Security:VerificationCodeSecret")));
+
+        services.AddSingleton<ICpfProtector>(_ =>
+            new CpfProtector(
+                RequireSetting(configuration, "Security:CpfHmacKey"),
+                RequireSetting(configuration, "Security:CpfEncryptionKey")));
+
+        // E-mail: Gmail quando configurado, senão só log.
+        var gmailAddress = configuration["Email:GmailAddress"];
+        var gmailPassword = configuration["Email:GmailAppPassword"];
+
+        if (!string.IsNullOrWhiteSpace(gmailAddress) && !string.IsNullOrWhiteSpace(gmailPassword))
+        {
+            services.AddSingleton<IEmailService>(_ =>
+                new GmailEmailService(gmailAddress, gmailPassword, configuration["Email:SenderName"] ?? "ClinicAgent"));
+        }
+        else
+        {
+            services.AddSingleton<IEmailService, LoggingEmailService>();
+        }
 
         // Calendar (Google Agenda entra em um PR próprio)
         services.AddScoped<ICalendarService, NullCalendarService>();
@@ -37,4 +65,10 @@ public static class DependencyInjection
 
         return services;
     }
+
+    private static string RequireSetting(IConfiguration configuration, string key) =>
+        configuration[key] is { Length: > 0 } value
+            ? value
+            : throw new InvalidOperationException(
+                $"A configuração '{key}' não foi definida. Use dotnet user-secrets (veja o README).");
 }

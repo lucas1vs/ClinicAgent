@@ -90,13 +90,32 @@ ClinicAgent/
 
 2. Ajuste a connection string em `src/ClinicAgent.API/appsettings.json` para o seu SQL Server.
 
-3. Aplique as migrations:
+3. Configure os segredos (ficam fora do repositório, com `dotnet user-secrets`):
+
+   ```bash
+   cd src/ClinicAgent.API
+   # Chave do HMAC dos códigos de verificação (texto com pelo menos 32 caracteres)
+   dotnet user-secrets set "Security:VerificationCodeSecret" "$(openssl rand -base64 48)"
+   # Chaves do CPF: HMAC para busca e AES-GCM para guardar o número (32 bytes em Base64)
+   dotnet user-secrets set "Security:CpfHmacKey" "$(openssl rand -base64 32)"
+   dotnet user-secrets set "Security:CpfEncryptionKey" "$(openssl rand -base64 32)"
+   # Envio do código por e-mail (Gmail com senha de app). Sem isso, em desenvolvimento
+   # o código aparece no log da aplicação em vez de ir por e-mail.
+   dotnet user-secrets set "Email:GmailAddress" "seu-email@gmail.com"
+   dotnet user-secrets set "Email:GmailAppPassword" "xxxx xxxx xxxx xxxx"
+   dotnet user-secrets set "Email:SenderName" "Nome da Clínica"
+   cd ../..
+   ```
+
+   Não troque as chaves do CPF depois de cadastrar pacientes: sem a chave antiga não dá para ler os CPFs gravados.
+
+4. Aplique as migrations:
 
    ```bash
    dotnet ef database update --project src/ClinicAgent.Infrastructure --startup-project src/ClinicAgent.API
    ```
 
-4. Execute a aplicação:
+5. Execute a aplicação:
 
    ```bash
    dotnet run --project src/ClinicAgent.API
@@ -104,7 +123,11 @@ ClinicAgent/
 
    Em desenvolvimento, o Swagger fica disponível e `GET /health/database` confirma a conexão com o banco.
 
-5. Rode os testes:
+   Para testar o cadastro com OTP: `POST /api/patients/register` envia o código para o e-mail,
+   `POST /api/patients/verify-email` confirma e `POST /api/patients/resend-email-code` reenvia (1 por minuto, até 5 vezes).
+   O código vale 5 minutos e aceita até 5 tentativas erradas.
+
+6. Rode os testes:
 
    ```bash
    dotnet test
@@ -116,10 +139,11 @@ ClinicAgent/
 - [x] Arquitetura em camadas
 - [x] Banco de dados com EF Core e SQL Server (migrations)
 - [x] Fluxo de autorização de contatos vinculados ao paciente
-- [ ] Endpoints da API para pacientes, profissionais e agendamentos
+- [x] Endpoints da API para clínica, serviços, profissionais, agenda e agendamentos
+- [x] Cadastro do paciente com confirmação de e-mail (OTP) e dependentes menores
 - [x] Testes automatizados das regras de domínio
 - [ ] Integração com o WhatsApp
-- [ ] Interpretação de mensagens com IA
+- [ ] Interpretação de mensagens com IA (Meta)
 - [ ] Integração com o Google Calendar
 
 ## Autor

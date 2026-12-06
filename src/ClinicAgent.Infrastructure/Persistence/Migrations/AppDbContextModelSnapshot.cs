@@ -169,6 +169,49 @@ namespace ClinicAgent.Infrastructure.Persistence.Migrations
                     b.ToTable("Contacts");
                 });
 
+            modelBuilder.Entity("ClinicAgent.Domain.Entities.EmailVerification", b =>
+                {
+                    b.Property<Guid>("EmailVerificationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("CodeHash")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("nvarchar(128)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Email")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.Property<DateTime>("ExpiresAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("FailedAttempts")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("LastCodeSentAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("PatientId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("ResendCount")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("VerifiedAt")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("EmailVerificationId");
+
+                    b.HasIndex("PatientId");
+
+                    b.ToTable("EmailVerifications");
+                });
+
             modelBuilder.Entity("ClinicAgent.Domain.Entities.Patient", b =>
                 {
                     b.Property<Guid>("PatientId")
@@ -209,6 +252,9 @@ namespace ClinicAgent.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasMaxLength(100)
                         .HasColumnType("nvarchar(100)");
+
+                    b.Property<DateTime?>("PrivacyAcceptedAt")
+                        .HasColumnType("datetime2");
 
                     b.HasKey("PatientId");
 
@@ -433,6 +479,17 @@ namespace ClinicAgent.Infrastructure.Persistence.Migrations
                     b.Navigation("RescheduledFromAppointment");
 
                     b.Navigation("Service");
+                });
+
+            modelBuilder.Entity("ClinicAgent.Domain.Entities.EmailVerification", b =>
+                {
+                    b.HasOne("ClinicAgent.Domain.Entities.Patient", "Patient")
+                        .WithMany()
+                        .HasForeignKey("PatientId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Patient");
                 });
 
             modelBuilder.Entity("ClinicAgent.Domain.Entities.PatientContactAuthorization", b =>
