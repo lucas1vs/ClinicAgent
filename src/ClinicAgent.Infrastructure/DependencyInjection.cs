@@ -1,5 +1,6 @@
 using ClinicAgent.Application.Abstractions.Persistence;
 using ClinicAgent.Application.Abstractions.Services;
+using ClinicAgent.Infrastructure.BackgroundJobs;
 using ClinicAgent.Infrastructure.Persistence.Context;
 using ClinicAgent.Infrastructure.Persistence.Repositories;
 using ClinicAgent.Infrastructure.Services.Calendar;
@@ -75,6 +76,17 @@ public static class DependencyInjection
 
         // Notifications (WhatsApp entra por último)
         services.AddScoped<IPatientNotificationService, LoggingPatientNotificationService>();
+
+        // Rotinas automáticas (BackgroundJobs:Enabled=false desliga, ex.: nos testes).
+        if (configuration.GetValue("BackgroundJobs:Enabled", true))
+        {
+            var interval = TimeSpan.FromSeconds(configuration.GetValue("BackgroundJobs:IntervalSeconds", 60));
+
+            services.AddHostedService(sp => new ScheduledJobsWorker(
+                sp.GetRequiredService<IServiceScopeFactory>(),
+                sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<ScheduledJobsWorker>>(),
+                interval));
+        }
 
         return services;
     }

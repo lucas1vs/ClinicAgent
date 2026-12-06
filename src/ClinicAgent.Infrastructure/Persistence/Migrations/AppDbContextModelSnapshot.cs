@@ -59,6 +59,9 @@ namespace ClinicAgent.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("ProfessionalId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<DateTime?>("ReminderAnsweredAt")
+                        .HasColumnType("datetime2");
+
                     b.Property<DateTime?>("ReminderSentAt")
                         .HasColumnType("datetime2");
 

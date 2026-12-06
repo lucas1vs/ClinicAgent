@@ -28,6 +28,9 @@ public class Appointment
     public DateTime? ReminderSentAt { get; private set; }
     public bool ReminderUnanswered { get; private set; }
 
+    // Quando o paciente confirmou presença pelo lembrete.
+    public DateTime? ReminderAnsweredAt { get; private set; }
+
     public string? GoogleCalendarId { get; private set; }
     public string? GoogleEventId { get; private set; }
 
@@ -156,19 +159,37 @@ public class Appointment
         RescheduledFromAppointment = previous;
     }
 
-    public void MarkReminderSent()
+    public void MarkReminderSent() => MarkReminderSent(DateTime.UtcNow);
+
+    public void MarkReminderSent(DateTime utcNow)
     {
         if (Status != AppointmentStatus.Confirmed)
             throw new InvalidOperationException(
                 "Só é possível enviar lembrete de uma consulta confirmada.");
 
-        ReminderSentAt = DateTime.UtcNow;
+        ReminderSentAt = utcNow;
+    }
+
+    // O paciente confirmou que vai comparecer.
+    public void AnswerReminder(DateTime utcNow)
+    {
+        if (Status != AppointmentStatus.Confirmed)
+            throw new InvalidOperationException("Esta consulta não está confirmada.");
+
+        if (ReminderSentAt is null)
+            throw new InvalidOperationException("Nenhum lembrete foi enviado.");
+
+        ReminderAnsweredAt ??= utcNow;
+        ReminderUnanswered = false;
     }
 
     public void MarkReminderUnanswered()
     {
         if (ReminderSentAt is null)
             throw new InvalidOperationException("Nenhum lembrete foi enviado.");
+
+        if (ReminderAnsweredAt is not null)
+            throw new InvalidOperationException("O paciente já respondeu ao lembrete.");
 
         ReminderUnanswered = true;
     }

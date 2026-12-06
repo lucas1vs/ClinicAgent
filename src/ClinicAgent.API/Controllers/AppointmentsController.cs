@@ -54,6 +54,19 @@ public sealed class AppointmentsController : ControllerBase
         return Ok(AppointmentResponse.From(appointment));
     }
 
+    // Resposta ao lembrete de 24h: o paciente confirma que vai comparecer.
+    [HttpPost("{appointmentId:guid}/attendance")]
+    [ProducesResponseType(typeof(AppointmentResponse), StatusCodes.Status200OK)]
+    public async Task<ActionResult<AppointmentResponse>> ConfirmAttendance(
+        Guid appointmentId,
+        [FromBody] AppointmentContactRequest request,
+        [FromServices] ConfirmAttendanceUseCase useCase)
+    {
+        var appointment = await useCase.ExecuteAsync(appointmentId, request.ContactId);
+
+        return Ok(AppointmentResponse.From(appointment));
+    }
+
     // Cancelamento pelo paciente (até 4 horas antes).
     [HttpPost("{appointmentId:guid}/cancel")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]

@@ -59,7 +59,9 @@ Para quando o profissional tiver um imprevisto e não puder atender.
 
 - O sistema envia um lembrete **24 horas antes** da consulta, pedindo que o paciente confirme ou cancele.
 - Se o paciente cancelar pelo lembrete, valem as regras de cancelamento.
-- Se o paciente não responder ao lembrete, a consulta **continua marcada** e fica sinalizada como "sem resposta" para a clínica acompanhar.
+- Se o paciente não responder ao lembrete até o prazo de cancelamento (4 horas antes), a consulta **continua marcada** e fica sinalizada como "sem resposta" para a clínica acompanhar.
+- Quem marcou a menos de 24 horas da consulta não recebe lembrete (acabou de confirmar).
+- As rotinas automáticas rodam a cada minuto: expiram reservas de 30 minutos, enviam lembretes, sinalizam quem não respondeu e acertam no Google Agenda o que ficou pendente.
 
 ## 8. Família (dependentes)
 

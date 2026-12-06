@@ -23,6 +23,7 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
         builder.UseEnvironment("Testing");
 
         // Chaves só de teste; em produção vêm de user-secrets ou variáveis de ambiente.
+        builder.UseSetting("BackgroundJobs:Enabled", "false");
         builder.UseSetting("Security:VerificationCodeSecret", new string('t', 32));
         builder.UseSetting("Security:CpfHmacKey", Convert.ToBase64String(new byte[32]));
         builder.UseSetting("Security:CpfEncryptionKey", Convert.ToBase64String(Enumerable.Repeat((byte)7, 32).ToArray()));
