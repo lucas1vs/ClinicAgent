@@ -1,0 +1,46 @@
+# Sobe o SQL Server e a API. Antes, copie .env.example para .env e troque as senhas/chaves.
+#   docker compose up -d --build        -> banco + API em http://localhost:8080/swagger
+#   docker compose up -d sqlserver      -> só o banco (para rodar a API pelo Visual Studio)
+services:
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: clinicagent-sqlserver
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: ${SA_PASSWORD:?Defina SA_PASSWORD no arquivo .env}
+      MSSQL_PID: Developer
+    ports:
+      - "${SQL_PORT:-1433}:1433"
+    volumes:
+      - sqlserver-data:/var/opt/mssql
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -C -Q \"SELECT 1\" -b -o /dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  api:
+    build: .
+    container_name: clinicagent-api
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+    ports:
+      - "${API_PORT:-8080}:8080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ConnectionStrings__DefaultConnection: "Server=sqlserver,1433;Database=ClinicAgentDb;User Id=sa;Password=${SA_PASSWORD};TrustServerCertificate=True;"
+      Database__ApplyMigrationsOnStartup: "true"
+      Security__VerificationCodeSecret: ${VERIFICATION_CODE_SECRET:?Defina VERIFICATION_CODE_SECRET no .env}
+      Security__CpfHmacKey: ${CPF_HMAC_KEY:?Defina CPF_HMAC_KEY no .env}
+      Security__CpfEncryptionKey: ${CPF_ENCRYPTION_KEY:?Defina CPF_ENCRYPTION_KEY no .env}
+      Email__GmailAddress: ${GMAIL_ADDRESS:-}
+      Email__GmailAppPassword: ${GMAIL_APP_PASSWORD:-}
+      Email__SenderName: ${EMAIL_SENDER_NAME:-ClinicAgent}
+      GoogleCalendar__ClientId: ${GOOGLE_CLIENT_ID:-}
+      GoogleCalendar__ClientSecret: ${GOOGLE_CLIENT_SECRET:-}
+      GoogleCalendar__RefreshToken: ${GOOGLE_REFRESH_TOKEN:-}
+
+volumes:
+  sqlserver-data:
