@@ -1,4 +1,5 @@
-# Sobe o SQL Server e a API. Antes, copie .env.example para .env e troque as senhas/chaves.
+# Sobe o SQL Server e a API. Funciona sem configurar nada (valores de desenvolvimento);
+# para trocar senha e chaves, copie .env.example para .env.
 #   docker compose up -d --build        -> banco + API em http://localhost:8080/swagger
 #   docker compose up -d sqlserver      -> só o banco (para rodar a API pelo Visual Studio)
 services:
@@ -7,7 +8,7 @@ services:
     container_name: clinicagent-sqlserver
     environment:
       ACCEPT_EULA: "Y"
-      MSSQL_SA_PASSWORD: ${SA_PASSWORD:?Defina SA_PASSWORD no arquivo .env}
+      MSSQL_SA_PASSWORD: ${SA_PASSWORD:-ClinicAgent.Dev123}
       MSSQL_PID: Developer
     ports:
       - "${SQL_PORT:-1433}:1433"
@@ -30,11 +31,11 @@ services:
       - "${API_PORT:-8080}:8080"
     environment:
       ASPNETCORE_ENVIRONMENT: Development
-      ConnectionStrings__DefaultConnection: "Server=sqlserver,1433;Database=ClinicAgentDb;User Id=sa;Password=${SA_PASSWORD};TrustServerCertificate=True;"
+      ConnectionStrings__DefaultConnection: "Server=sqlserver,1433;Database=ClinicAgentDb;User Id=sa;Password=${SA_PASSWORD:-ClinicAgent.Dev123};TrustServerCertificate=True;"
       Database__ApplyMigrationsOnStartup: "true"
-      Security__VerificationCodeSecret: ${VERIFICATION_CODE_SECRET:?Defina VERIFICATION_CODE_SECRET no .env}
-      Security__CpfHmacKey: ${CPF_HMAC_KEY:?Defina CPF_HMAC_KEY no .env}
-      Security__CpfEncryptionKey: ${CPF_ENCRYPTION_KEY:?Defina CPF_ENCRYPTION_KEY no .env}
+      Security__VerificationCodeSecret: ${VERIFICATION_CODE_SECRET:-dev-only-verification-secret-0123456789abcdef}
+      Security__CpfHmacKey: ${CPF_HMAC_KEY:-ZGV2LW9ubHktY3BmLWhtYWMta2V5LTAxMjM0NTY3ODk=}
+      Security__CpfEncryptionKey: ${CPF_ENCRYPTION_KEY:-ZGV2LW9ubHktY3BmLWFlcy1rZXktMDEyMzQ1Njc4OWE=}
       Email__GmailAddress: ${GMAIL_ADDRESS:-}
       Email__GmailAppPassword: ${GMAIL_APP_PASSWORD:-}
       Email__SenderName: ${EMAIL_SENDER_NAME:-ClinicAgent}

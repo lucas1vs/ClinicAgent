@@ -66,7 +66,7 @@ public sealed class GmailEmailService : IEmailService
 
         await smtpClient.ConnectAsync(SmtpHost, SmtpPort, SecureSocketOptions.StartTls, cancellationToken);
         await smtpClient.AuthenticateAsync(_senderEmail, _appPassword, cancellationToken);
-        await smtpClient.SendAsync(message, cancellationToken);
+        await smtpClient.SendAsync(new MailKit.SendRequest(message), cancellationToken);
         await smtpClient.DisconnectAsync(true, cancellationToken);
     }
 }
