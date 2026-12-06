@@ -98,5 +98,4 @@ Enquanto a conversa estiver com um humano, a IA não responde naquela conversa.
 
   > Para agendar, vou precisar do seu nome, CPF e, se quiser, e-mail. Esses dados são usados só para identificar você e organizar seus atendimentos na {nome da clínica}, e ficam guardados com segurança. Você pode pedir a qualquer momento para ver, corrigir ou apagar seus dados. Podemos continuar?
 - O CPF não aparece em logs nem nas mensagens enviadas à IA.
-
 - Pedido de exclusão de dados: a IA registra e passa para a clínica, que conclui manualmente.
