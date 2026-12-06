@@ -76,10 +76,36 @@ ClinicAgent/
 ### Pré-requisitos
 
 - [.NET 9 SDK](https://dotnet.microsoft.com/download)
-- SQL Server (local ou em container)
+- SQL Server (local ou pelo Docker, veja abaixo)
 - Ferramenta do EF Core: `dotnet tool install --global dotnet-ef`
 
-### Passo a passo
+### Rodando com Docker (mais fácil)
+
+Precisa só do [Docker Desktop](https://www.docker.com/products/docker-desktop/).
+
+1. Copie `.env.example` para `.env` e preencha a senha do banco e as três chaves
+   (no PowerShell, cada chave pode ser gerada com `[Convert]::ToBase64String((1..32 | % { Get-Random -Max 256 }))`).
+2. Suba banco e API:
+
+   ```bash
+   docker compose up -d --build
+   ```
+
+   A API cria/atualiza o banco sozinha ao subir. Swagger em http://localhost:8080/swagger.
+   Sem Gmail configurado, o código do OTP aparece em `docker logs clinicagent-api`.
+3. Para parar: `docker compose down` (os dados ficam no volume; `docker compose down -v` apaga tudo).
+
+Só o banco no Docker e a API pelo Visual Studio:
+
+```bash
+docker compose up -d sqlserver
+cd src/ClinicAgent.API
+dotnet user-secrets set "ConnectionStrings:DefaultConnection" "Server=localhost,1433;Database=ClinicAgentDb;User Id=sa;Password=SUA_SENHA_DO_ENV;TrustServerCertificate=True;"
+```
+
+Depois siga a partir do passo 3 abaixo (segredos e migrations).
+
+### Passo a passo (sem Docker)
 
 1. Clone o repositório:
 

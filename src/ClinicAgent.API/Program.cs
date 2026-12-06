@@ -18,6 +18,10 @@ builder.Services.AddInfrastructure(builder.Configuration);
 
 var app = builder.Build();
 
+// No Docker o banco é criado/atualizado ao subir (Database:ApplyMigrationsOnStartup=true).
+if (app.Configuration.GetValue<bool>("Database:ApplyMigrationsOnStartup"))
+    await DatabaseMigrator.MigrateAsync(app.Services, app.Logger);
+
 app.UseExceptionHandler();
 
 if (app.Environment.IsDevelopment())
@@ -44,7 +48,9 @@ if (app.Environment.IsDevelopment())
     });
 }
 
-app.UseHttpsRedirection();
+// No container a API roda só em HTTP; fora dele mantém o redirecionamento para HTTPS.
+if (!app.Configuration.GetValue<bool>("Database:ApplyMigrationsOnStartup"))
+    app.UseHttpsRedirection();
 app.UseAuthorization();
 app.MapControllers();
 
