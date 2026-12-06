@@ -57,7 +57,7 @@ Para quando o profissional tiver um imprevisto e não puder atender.
 
 - O sistema envia um lembrete **24 horas antes** da consulta, pedindo que o paciente confirme ou cancele.
 - Se o paciente cancelar pelo lembrete, valem as regras de cancelamento.
-- Se o paciente não responder ao lembrete, a consulta **continua marcada** e fica sinalizada como "sem resposta" para a clínica acompanhar. _(Proposta; confirmar.)_
+- Se o paciente não responder ao lembrete, a consulta **continua marcada** e fica sinalizada como "sem resposta" para a clínica acompanhar.
 
 ## 8. Família (dependentes)
 
@@ -94,10 +94,9 @@ Enquanto a conversa estiver com um humano, a IA não responde naquela conversa.
 
 ## 12. Privacidade (LGPD)
 
-- Dados de saúde são sensíveis. Na primeira conversa, o paciente é informado de que os dados serão usados para agendamento e precisa aceitar antes de informar o CPF.
+- Dados de saúde são sensíveis. Na primeira conversa, antes de pedir o CPF, a IA envia o aviso abaixo e só continua se o paciente aceitar. O aceite fica registrado com data e hora.
+
+  > Para agendar, vou precisar do seu nome, CPF e, se quiser, e-mail. Esses dados são usados só para identificar você e organizar seus atendimentos na {nome da clínica}, e ficam guardados com segurança. Você pode pedir a qualquer momento para ver, corrigir ou apagar seus dados. Podemos continuar?
 - O CPF não aparece em logs nem nas mensagens enviadas à IA.
 
-## Pontos em aberto
-
-- Comportamento final quando o paciente não responde ao lembrete de 24h (seção 7).
-- Texto do aviso de privacidade (seção 12).
+- Pedido de exclusão de dados: a IA registra e passa para a clínica, que conclui manualmente.
