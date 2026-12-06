@@ -14,6 +14,12 @@ public class Patient
     // NOVO: armazena o CPF de forma criptografada e reversível
     public string CpfEncrypted { get; private set; }
 
+    public string? Email { get; private set; }
+
+    public DateTime? EmailVerifiedAt { get; private set; }
+
+    public DateOnly? BirthDate { get; private set; }
+
     public DateTime CreatedAt { get; private set; }
 
     public bool IsActive { get; private set; }
@@ -23,6 +29,19 @@ public class Patient
 
     public ICollection<Appointment> Appointments { get; private set; }
         = new List<Appointment>();
+
+    public const int AdultAge = 18;
+
+    public bool IsEmailVerified => EmailVerifiedAt.HasValue;
+
+    // Construtor utilizado pelo Entity Framework Core
+    private Patient()
+    {
+        FirstName = null!;
+        LastName = null!;
+        CpfHmac = null!;
+        CpfEncrypted = null!;
+    }
 
     // Construtor utilizado na criação de um paciente
     public Patient(
@@ -52,5 +71,46 @@ public class Patient
         IsActive = true;
     }
 
+    public void SetEmail(string? email)
+    {
+        var normalized = string.IsNullOrWhiteSpace(email)
+            ? null
+            : email.Trim().ToLowerInvariant();
 
+        if (normalized == Email)
+            return;
+
+        // Trocar o e-mail exige uma nova verificação.
+        Email = normalized;
+        EmailVerifiedAt = null;
+    }
+
+    public void MarkEmailAsVerified()
+    {
+        if (Email is null)
+            throw new InvalidOperationException("O paciente não possui e-mail cadastrado.");
+
+        EmailVerifiedAt = DateTime.UtcNow;
+    }
+
+    public void SetBirthDate(DateOnly birthDate, DateOnly today)
+    {
+        if (birthDate > today)
+            throw new ArgumentException("A data de nascimento não pode ser no futuro.");
+
+        BirthDate = birthDate;
+    }
+
+    public bool IsMinor(DateOnly today)
+    {
+        if (BirthDate is null)
+            return false;
+
+        var age = today.Year - BirthDate.Value.Year;
+
+        if (BirthDate.Value > today.AddYears(-age))
+            age--;
+
+        return age < AdultAge;
+    }
 }

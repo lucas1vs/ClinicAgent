@@ -26,6 +26,10 @@ public class AppDbContextModelTests
         Assert.NotNull(context.Model.FindEntityType(typeof(Professional)));
         Assert.NotNull(context.Model.FindEntityType(typeof(Appointment)));
         Assert.NotNull(context.Model.FindEntityType(typeof(PatientContactAuthorization)));
+        Assert.NotNull(context.Model.FindEntityType(typeof(Clinic)));
+        Assert.NotNull(context.Model.FindEntityType(typeof(Service)));
+        Assert.NotNull(context.Model.FindEntityType(typeof(WorkingHours)));
+        Assert.NotNull(context.Model.FindEntityType(typeof(ScheduleBlock)));
     }
 
     [Fact]
@@ -52,5 +56,30 @@ public class AppDbContextModelTests
 
         Assert.True(index.IsUnique);
         Assert.Equal("[Status] IN (0, 1)", index.GetFilter());
+    }
+
+    [Fact]
+    public void Service_PriceShouldHaveTwoDecimalPlaces()
+    {
+        using var context = CreateContext();
+
+        var price = context.Model.FindEntityType(typeof(Service))!
+            .FindProperty(nameof(Service.Price))!;
+
+        Assert.Equal(10, price.GetPrecision());
+        Assert.Equal(2, price.GetScale());
+    }
+
+    [Fact]
+    public void Keys_ShouldBeGeneratedByTheEntities()
+    {
+        using var context = CreateContext();
+
+        foreach (var entityType in context.Model.GetEntityTypes())
+        {
+            var key = entityType.FindPrimaryKey()!.Properties.Single();
+
+            Assert.Equal(Microsoft.EntityFrameworkCore.Metadata.ValueGenerated.Never, key.ValueGenerated);
+        }
     }
 }

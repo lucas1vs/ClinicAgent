@@ -11,6 +11,10 @@ public class ProfessionalConfiguration : IEntityTypeConfiguration<Professional>
     {
         builder.HasKey(p => p.ProfessionalId);
 
+        // O Id é gerado pela própria entidade (Guid.NewGuid), não pelo banco.
+        builder.Property(p => p.ProfessionalId)
+            .ValueGeneratedNever();
+
         builder.Property(p => p.FirstName)
             .IsRequired()
             .HasMaxLength(100);
@@ -25,6 +29,9 @@ public class ProfessionalConfiguration : IEntityTypeConfiguration<Professional>
 
         builder.Property(p => p.Email)
             .IsRequired()
+            .HasMaxLength(256);
+
+        builder.Property(p => p.GoogleCalendarId)
             .HasMaxLength(256);
 
         builder.Property(p => p.CreatedAt)

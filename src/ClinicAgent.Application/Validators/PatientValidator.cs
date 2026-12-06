@@ -31,5 +31,12 @@ public class PatientValidator : AbstractValidator<Patient>
             .WithMessage("O CPF criptografado é obrigatório.")
             .MaximumLength(512)
             .WithMessage("O CPF criptografado deve ter no máximo 512 caracteres.");
+
+        RuleFor(p => p.Email)
+            .EmailAddress()
+            .When(p => p.Email is not null)
+            .WithMessage("Informe um endereço de e-mail válido.")
+            .MaximumLength(256)
+            .WithMessage("O e-mail deve ter no máximo 256 caracteres.");
     }
 }
