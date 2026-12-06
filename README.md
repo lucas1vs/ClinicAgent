@@ -186,6 +186,10 @@ O remetente já está em `appsettings.Development.json` (`Email:GmailAddress`). 
    A resposta mostra o provedor em uso (`Gmail` ou `Log`) e o e-mail deve chegar em segundos (confira o spam).
    Se a senha estiver errada, a API responde 503 dizendo que o Gmail recusou o login.
 
+No Docker (`docker compose up -d --build`), a senha vai no arquivo `.env` em vez do User Secrets:
+copie `.env.example` para `.env`, preencha `GMAIL_APP_PASSWORD=` e suba de novo. A API do container fica em
+http://localhost:8080/swagger.
+
 Essa rota só existe em desenvolvimento. Sem a senha de app, o código do cadastro aparece no log.
 
 ## Configurar o Google Agenda
