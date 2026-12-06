@@ -1,0 +1,6 @@
+@ClinicAgent.API_HostAddress = http://localhost:5064
+
+GET {{ClinicAgent.API_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###
