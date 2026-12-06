@@ -57,8 +57,21 @@ public static class DependencyInjection
             services.AddSingleton<IEmailService, LoggingEmailService>();
         }
 
-        // Calendar (Google Agenda entra em um PR próprio)
-        services.AddScoped<ICalendarService, NullCalendarService>();
+        // Google Agenda quando configurado; senão a agenda externa fica vazia.
+        var calendarOptions = configuration.GetSection(GoogleCalendarOptions.SectionName).Get<GoogleCalendarOptions>()
+            ?? new GoogleCalendarOptions();
+
+        if (calendarOptions.IsConfigured)
+        {
+            services.AddSingleton(calendarOptions);
+            services.AddSingleton<IGoogleAccessTokenProvider, GoogleAccessTokenProvider>();
+            services.AddHttpClient<ICalendarService, GoogleCalendarService>(client =>
+                client.Timeout = TimeSpan.FromSeconds(15));
+        }
+        else
+        {
+            services.AddScoped<ICalendarService, NullCalendarService>();
+        }
 
         // Notifications (WhatsApp entra por último)
         services.AddScoped<IPatientNotificationService, LoggingPatientNotificationService>();

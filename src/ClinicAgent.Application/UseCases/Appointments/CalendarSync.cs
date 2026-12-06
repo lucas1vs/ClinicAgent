@@ -1,46 +1,77 @@
 using ClinicAgent.Application.Abstractions.Services;
 using ClinicAgent.Domain.Entities;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace ClinicAgent.Application.UseCases.Appointments;
 
 // Mantém o Google Agenda do profissional em dia com as consultas.
+// O banco é a fonte da verdade das consultas: se o Google falhar, a operação do paciente segue
+// e a rotina automática tenta de novo (consulta confirmada sem evento, ou cancelada com evento).
 public class CalendarSync
 {
     private readonly ICalendarService _calendarService;
+    private readonly ILogger<CalendarSync> _logger;
 
-    public CalendarSync(ICalendarService calendarService)
+    public CalendarSync(ICalendarService calendarService, ILogger<CalendarSync>? logger = null)
     {
         _calendarService = calendarService;
+        _logger = logger ?? NullLogger<CalendarSync>.Instance;
     }
 
-    public async Task AddEventAsync(
+    public async Task<bool> AddEventAsync(
         Appointment appointment,
         Professional professional,
         Service service,
-        Patient patient)
+        Patient patient,
+        CancellationToken cancellationToken = default)
     {
-        if (professional.GoogleCalendarId is null)
-            return;
+        if (professional.GoogleCalendarId is null || appointment.GoogleEventId is not null)
+            return true;
 
-        var eventId = await _calendarService.CreateEventAsync(
-            professional.GoogleCalendarId,
-            new CalendarEvent(
-                $"{service.Name} - {patient.FirstName} {patient.LastName}",
-                "Agendado pelo ClinicAgent.",
-                appointment.StartAt,
-                appointment.EndAt,
-                patient.Email));
+        try
+        {
+            var eventId = await _calendarService.CreateEventAsync(
+                professional.GoogleCalendarId,
+                new CalendarEvent(
+                    $"{service.Name} - {patient.FirstName} {patient.LastName}",
+                    "Agendado pelo ClinicAgent.",
+                    appointment.StartAt,
+                    appointment.EndAt,
+                    patient.Email),
+                cancellationToken);
 
-        appointment.SetGoogleEvent(professional.GoogleCalendarId, eventId);
+            appointment.SetGoogleEvent(professional.GoogleCalendarId, eventId);
+            return true;
+        }
+        catch (CalendarUnavailableException exception)
+        {
+            _logger.LogWarning(exception,
+                "Evento da consulta {AppointmentId} não criado no Google Agenda; será tentado de novo.",
+                appointment.AppointmentId);
+            return false;
+        }
     }
 
-    public async Task RemoveEventAsync(Appointment appointment)
+    public async Task<bool> RemoveEventAsync(Appointment appointment, CancellationToken cancellationToken = default)
     {
         if (appointment.GoogleCalendarId is null || appointment.GoogleEventId is null)
-            return;
+            return true;
 
-        await _calendarService.DeleteEventAsync(appointment.GoogleCalendarId, appointment.GoogleEventId);
+        try
+        {
+            await _calendarService.DeleteEventAsync(
+                appointment.GoogleCalendarId, appointment.GoogleEventId, cancellationToken);
 
-        appointment.ClearGoogleEvent();
+            appointment.ClearGoogleEvent();
+            return true;
+        }
+        catch (CalendarUnavailableException exception)
+        {
+            _logger.LogWarning(exception,
+                "Evento da consulta {AppointmentId} não removido do Google Agenda; será tentado de novo.",
+                appointment.AppointmentId);
+            return false;
+        }
     }
 }

@@ -1,3 +1,4 @@
+using ClinicAgent.Application.Abstractions.Services;
 using FluentValidation;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Mvc;
@@ -25,11 +26,15 @@ public sealed class ExceptionHandler : IExceptionHandler
             ArgumentException => (StatusCodes.Status400BadRequest, exception.Message),
             KeyNotFoundException => (StatusCodes.Status404NotFound, exception.Message),
             InvalidOperationException => (StatusCodes.Status409Conflict, exception.Message),
+            CalendarUnavailableException => (StatusCodes.Status503ServiceUnavailable,
+                "A agenda está indisponível no momento. Tente novamente em instantes."),
             _ => (StatusCodes.Status500InternalServerError, "Erro inesperado.")
         };
 
         if (status == StatusCodes.Status500InternalServerError)
             _logger.LogError(exception, "Erro não tratado.");
+        else if (status == StatusCodes.Status503ServiceUnavailable)
+            _logger.LogWarning(exception, "Google Agenda indisponível.");
 
         var problem = new ProblemDetails
         {
