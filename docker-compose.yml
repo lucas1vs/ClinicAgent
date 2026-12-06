@@ -11,7 +11,7 @@ services:
       MSSQL_SA_PASSWORD: ${SA_PASSWORD:-ClinicAgent.Dev123}
       MSSQL_PID: Developer
     ports:
-      - "${SQL_PORT:-1433}:1433"
+      - "${SQL_PORT:-1434}:1433"
     volumes:
       - sqlserver-data:/var/opt/mssql
     healthcheck:
