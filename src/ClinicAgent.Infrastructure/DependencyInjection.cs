@@ -33,6 +33,7 @@ public static class DependencyInjection
         services.AddScoped<IPatientContactAuthorizationRepository, PatientContactAuthorizationRepository>();
         services.AddScoped<IContactRepository, ContactRepository>();
         services.AddScoped<IEmailVerificationRepository, EmailVerificationRepository>();
+        services.AddScoped<IGoogleCalendarConnectionRepository, GoogleCalendarConnectionRepository>();
 
         // Segurança: as chaves vêm de user-secrets ou variáveis de ambiente, nunca do repositório.
         // São lidas só quando um serviço é usado, para a API subir mesmo sem elas configuradas.
@@ -43,6 +44,9 @@ public static class DependencyInjection
             new CpfProtector(
                 RequireSetting(configuration, "Security:CpfHmacKey"),
                 RequireSetting(configuration, "Security:CpfEncryptionKey")));
+
+        services.AddSingleton<ISecretProtector>(_ =>
+            new AesGcmSecretProtector(RequireSetting(configuration, "Security:TokenEncryptionKey")));
 
         // E-mail: Gmail quando configurado, senão só log.
         var gmailAddress = configuration["Email:GmailAddress"];
@@ -63,9 +67,14 @@ public static class DependencyInjection
         var calendarOptions = configuration.GetSection(GoogleCalendarOptions.SectionName).Get<GoogleCalendarOptions>()
             ?? new GoogleCalendarOptions();
 
+        services.AddSingleton(calendarOptions);
+
+        // Botão "Conectar Google Agenda" (precisa de ClientId e ClientSecret).
+        services.AddHttpClient<IGoogleCalendarAuthorization, GoogleCalendarAuthorization>(client =>
+            client.Timeout = TimeSpan.FromSeconds(15));
+
         if (calendarOptions.IsConfigured)
         {
-            services.AddSingleton(calendarOptions);
             services.AddSingleton<IGoogleAccessTokenProvider, GoogleAccessTokenProvider>();
             services.AddHttpClient<ICalendarService, GoogleCalendarService>(client =>
                 client.Timeout = TimeSpan.FromSeconds(15));

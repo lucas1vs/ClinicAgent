@@ -20,6 +20,7 @@ public class AppDbContext : DbContext
     public DbSet<WorkingHours> WorkingHours { get; set; }
     public DbSet<ScheduleBlock> ScheduleBlocks { get; set; }
     public DbSet<EmailVerification> EmailVerifications { get; set; }
+    public DbSet<GoogleCalendarConnection> GoogleCalendarConnections { get; set; }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

@@ -1,4 +1,6 @@
 using ClinicAgent.API.DTOs.Appointments;
+using ClinicAgent.API.DTOs.GoogleCalendar;
+using ClinicAgent.API.Infrastructure;
 using ClinicAgent.API.DTOs.Professionals;
 using ClinicAgent.Application.Abstractions.Persistence;
 using ClinicAgent.Application.UseCases.Appointments;
@@ -40,6 +42,44 @@ public sealed class ProfessionalsController : ControllerBase
             .Select(WorkingHoursResponse.From));
     }
 
+    // Gera o link "Conectar Google Agenda": a clínica abre, entra com a conta Google dela e autoriza.
+    [HttpGet("{professionalId:guid}/google-calendar/connect")]
+    [ProducesResponseType(typeof(GoogleCalendarConnectResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<GoogleCalendarConnectResponse>> ConnectGoogleCalendar(
+        Guid professionalId,
+        [FromServices] GoogleCalendarConnectState connectState,
+        [FromServices] StartGoogleCalendarConnectionUseCase useCase)
+    {
+        var url = await useCase.ExecuteAsync(
+            professionalId, connectState.RedirectUri(Request), connectState.Create(professionalId));
+
+        return Ok(new GoogleCalendarConnectResponse(url));
+    }
+
+    [HttpGet("{professionalId:guid}/google-calendar")]
+    [ProducesResponseType(typeof(GoogleCalendarStatusResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<GoogleCalendarStatusResponse>> GetGoogleCalendarStatus(
+        Guid professionalId,
+        [FromServices] GetGoogleCalendarStatusUseCase useCase) =>
+        Ok(GoogleCalendarStatusResponse.From(await useCase.ExecuteAsync(professionalId)));
+
+    [HttpDelete("{professionalId:guid}/google-calendar")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> DisconnectGoogleCalendar(
+        Guid professionalId,
+        [FromServices] DisconnectGoogleCalendarUseCase useCase,
+        CancellationToken cancellationToken)
+    {
+        await useCase.ExecuteAsync(professionalId, cancellationToken);
+
+        return NoContent();
+    }
+
+    // Escolhe outra agenda da conta conectada (ex.: uma agenda só da clínica). Padrão: "primary".
     [HttpPut("{professionalId:guid}/google-calendar")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     public async Task<IActionResult> SetGoogleCalendar(

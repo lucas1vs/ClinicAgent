@@ -13,6 +13,10 @@ builder.Services.AddSwaggerGen();
 builder.Services.AddExceptionHandler<ExceptionHandler>();
 builder.Services.AddProblemDetails();
 
+// Assina o "state" do login do Google (Conectar Google Agenda).
+builder.Services.AddDataProtection();
+builder.Services.AddSingleton<GoogleCalendarConnectState>();
+
 builder.Services.AddApplication();
 builder.Services.AddInfrastructure(builder.Configuration);
 

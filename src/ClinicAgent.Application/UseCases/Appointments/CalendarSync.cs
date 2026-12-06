@@ -32,6 +32,7 @@ public class CalendarSync
         try
         {
             var eventId = await _calendarService.CreateEventAsync(
+                professional.ProfessionalId,
                 professional.GoogleCalendarId,
                 new CalendarEvent(
                     $"{service.Name} - {patient.FirstName} {patient.LastName}",
@@ -61,6 +62,7 @@ public class CalendarSync
         try
         {
             await _calendarService.DeleteEventAsync(
+                appointment.ProfessionalId,
                 appointment.GoogleCalendarId, appointment.GoogleEventId, cancellationToken);
 
             appointment.ClearGoogleEvent();

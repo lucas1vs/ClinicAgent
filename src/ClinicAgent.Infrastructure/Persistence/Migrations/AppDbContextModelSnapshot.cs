@@ -17,7 +17,7 @@ namespace ClinicAgent.Infrastructure.Persistence.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "9.0.22")
+                .HasAnnotation("ProductVersion", "10.0.15")
                 .HasAnnotation("Relational:MaxIdentifierLength", 128);
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
@@ -213,6 +213,35 @@ namespace ClinicAgent.Infrastructure.Persistence.Migrations
                     b.HasIndex("PatientId");
 
                     b.ToTable("EmailVerifications");
+                });
+
+            modelBuilder.Entity("ClinicAgent.Domain.Entities.GoogleCalendarConnection", b =>
+                {
+                    b.Property<Guid>("GoogleCalendarConnectionId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("ConnectedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("GoogleAccountEmail")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.Property<Guid>("ProfessionalId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("RefreshTokenEncrypted")
+                        .IsRequired()
+                        .HasMaxLength(2048)
+                        .HasColumnType("nvarchar(2048)");
+
+                    b.HasKey("GoogleCalendarConnectionId");
+
+                    b.HasIndex("ProfessionalId")
+                        .IsUnique();
+
+                    b.ToTable("GoogleCalendarConnections");
                 });
 
             modelBuilder.Entity("ClinicAgent.Domain.Entities.Patient", b =>
@@ -493,6 +522,17 @@ namespace ClinicAgent.Infrastructure.Persistence.Migrations
                         .IsRequired();
 
                     b.Navigation("Patient");
+                });
+
+            modelBuilder.Entity("ClinicAgent.Domain.Entities.GoogleCalendarConnection", b =>
+                {
+                    b.HasOne("ClinicAgent.Domain.Entities.Professional", "Professional")
+                        .WithMany()
+                        .HasForeignKey("ProfessionalId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Professional");
                 });
 
             modelBuilder.Entity("ClinicAgent.Domain.Entities.PatientContactAuthorization", b =>

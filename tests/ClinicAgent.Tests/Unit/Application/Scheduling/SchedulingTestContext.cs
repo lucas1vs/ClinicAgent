@@ -166,7 +166,7 @@ public sealed class FakeCalendarService : ICalendarService
     }
 
     public Task<IReadOnlyList<BusyPeriod>> GetBusyPeriodsAsync(
-        string calendarId, DateTime fromUtc, DateTime toUtc, CancellationToken cancellationToken = default)
+        Guid professionalId, string calendarId, DateTime fromUtc, DateTime toUtc, CancellationToken cancellationToken = default)
     {
         ThrowIfUnavailable();
 
@@ -175,7 +175,7 @@ public sealed class FakeCalendarService : ICalendarService
     }
 
     public Task<string> CreateEventAsync(
-        string calendarId, CalendarEvent calendarEvent, CancellationToken cancellationToken = default)
+        Guid professionalId, string calendarId, CalendarEvent calendarEvent, CancellationToken cancellationToken = default)
     {
         ThrowIfUnavailable();
         var id = Guid.NewGuid().ToString("N");
@@ -183,7 +183,7 @@ public sealed class FakeCalendarService : ICalendarService
         return Task.FromResult(id);
     }
 
-    public Task DeleteEventAsync(string calendarId, string eventId, CancellationToken cancellationToken = default)
+    public Task DeleteEventAsync(Guid professionalId, string calendarId, string eventId, CancellationToken cancellationToken = default)
     {
         ThrowIfUnavailable();
         Events.Remove(eventId);

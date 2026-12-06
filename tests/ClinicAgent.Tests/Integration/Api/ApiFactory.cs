@@ -30,6 +30,7 @@ public class ApiFactory : WebApplicationFactory<Program>
         builder.UseSetting("Security:VerificationCodeSecret", new string('t', 32));
         builder.UseSetting("Security:CpfHmacKey", Convert.ToBase64String(new byte[32]));
         builder.UseSetting("Security:CpfEncryptionKey", Convert.ToBase64String(Enumerable.Repeat((byte)7, 32).ToArray()));
+        builder.UseSetting("Security:TokenEncryptionKey", Convert.ToBase64String(Enumerable.Repeat((byte)9, 32).ToArray()));
 
         builder.ConfigureServices(services =>
         {
