@@ -12,18 +12,21 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 namespace ClinicAgent.Tests.Integration.Api;
 
 // Sobe a API de verdade, trocando o SQL Server por SQLite em memória.
-public sealed class ApiFactory : WebApplicationFactory<Program>
+public class ApiFactory : WebApplicationFactory<Program>
 {
     private readonly SqliteConnection _connection = new("Data Source=:memory:");
 
     public FakeEmailService Email { get; } = new();
 
+    protected virtual string EnvironmentName => "Testing";
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
-        builder.UseEnvironment("Testing");
+        builder.UseEnvironment(EnvironmentName);
 
         // Chaves só de teste; em produção vêm de user-secrets ou variáveis de ambiente.
         builder.UseSetting("BackgroundJobs:Enabled", "false");
+        builder.UseSetting("Database:ApplyMigrationsOnStartup", "false");
         builder.UseSetting("Security:VerificationCodeSecret", new string('t', 32));
         builder.UseSetting("Security:CpfHmacKey", Convert.ToBase64String(new byte[32]));
         builder.UseSetting("Security:CpfEncryptionKey", Convert.ToBase64String(Enumerable.Repeat((byte)7, 32).ToArray()));
@@ -52,4 +55,10 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
         base.Dispose(disposing);
         _connection.Dispose();
     }
+}
+
+// Mesma API, mas em ambiente de desenvolvimento (libera as rotas de diagnóstico).
+public sealed class DevelopmentApiFactory : ApiFactory
+{
+    protected override string EnvironmentName => "Development";
 }

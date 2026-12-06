@@ -165,6 +165,29 @@ senha `ClinicAgent.Dev123`, marcando "Trust server certificate".
    dotnet test
    ```
 
+## Configurar o envio de e-mail (código de verificação)
+
+O remetente já está em `appsettings.Development.json` (`Email:GmailAddress`). Falta só a senha de app, que nunca vai para o repositório:
+
+1. Na conta Google do remetente, ative a verificação em 2 etapas.
+2. Crie uma senha de app em https://myaccount.google.com/apppasswords (16 letras).
+3. No Visual Studio, clique com o botão direito em `ClinicAgent.API` > **Manage User Secrets** e cole:
+
+   ```json
+   {
+     "Email": {
+       "GmailAppPassword": "xxxx xxxx xxxx xxxx"
+     }
+   }
+   ```
+
+   (ou `dotnet user-secrets set "Email:GmailAppPassword" "xxxx xxxx xxxx xxxx"` dentro de `src/ClinicAgent.API`).
+4. Reinicie a API e teste no Swagger: `POST /api/dev/test-email` com `{ "email": "seu-email@gmail.com" }`.
+   A resposta mostra o provedor em uso (`Gmail` ou `Log`) e o e-mail deve chegar em segundos (confira o spam).
+   Se a senha estiver errada, a API responde 503 dizendo que o Gmail recusou o login.
+
+Essa rota só existe em desenvolvimento. Sem a senha de app, o código do cadastro aparece no log.
+
 ## Configurar o Google Agenda
 
 O sistema lê os horários ocupados da agenda do profissional e cria um evento para cada consulta confirmada

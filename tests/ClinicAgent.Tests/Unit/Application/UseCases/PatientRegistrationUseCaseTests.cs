@@ -166,4 +166,23 @@ public class PatientRegistrationUseCaseTests
             ctx.RegisterDependent.ExecuteAsync(new RegisterDependentCommand(
                 guardian.ContactId, "João", "Silva", "111.444.777-35", new DateOnly(1995, 3, 2))));
     }
+
+    [Fact]
+    public async Task Register_WhenEmailFails_ShouldKeepRegistrationAndAllowResend()
+    {
+        await using var ctx = await PatientRegistrationTestContext.CreateAsync();
+        ctx.Email.Fail = true;
+
+        await Assert.ThrowsAsync<ClinicAgent.Application.Abstractions.Services.EmailDeliveryException>(() =>
+            ctx.Register.ExecuteAsync(PatientRegistrationTestContext.MariaCommand()));
+
+        var verification = await ctx.Context.EmailVerifications.SingleAsync();
+        ctx.Email.Fail = false;
+        ctx.Time.Advance(TimeSpan.FromMinutes(1));
+
+        await ctx.Resend.ExecuteAsync(verification.EmailVerificationId);
+        await ctx.Verify.ExecuteAsync(verification.EmailVerificationId, ctx.Email.LastCode);
+
+        Assert.True((await ctx.Context.Patients.SingleAsync()).IsEmailVerified);
+    }
 }
