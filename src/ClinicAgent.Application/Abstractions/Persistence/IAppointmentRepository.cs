@@ -25,6 +25,22 @@ public interface IAppointmentRepository
         DateTime fromUtc,
         DateTime toUtc);
 
+    // Reservas pendentes cujo prazo de 30 minutos já passou.
+    Task<IReadOnlyList<Appointment>> ListExpiredHoldsAsync(DateTime nowUtc);
+
+    // Consultas confirmadas que começam no período e ainda não receberam lembrete.
+    Task<IReadOnlyList<Appointment>> ListWithoutReminderAsync(DateTime fromUtc, DateTime toUtc);
+
+    // Consultas confirmadas com lembrete enviado, sem resposta e ainda não sinalizadas, que começam até a data.
+    Task<IReadOnlyList<Appointment>> ListUnansweredRemindersAsync(DateTime startsBeforeUtc);
+
+    // Consultas cujo evento no Google Agenda está fora de sincronia:
+    // confirmadas e futuras sem evento, ou encerradas que ainda têm evento.
+    Task<IReadOnlyList<Appointment>> ListCalendarOutOfSyncAsync(DateTime nowUtc);
+
+    // Agenda do profissional no período (para a clínica acompanhar).
+    Task<IReadOnlyList<Appointment>> ListByProfessionalAsync(Guid professionalId, DateTime fromUtc, DateTime toUtc);
+
     Task AddAsync(Appointment appointment);
 
     Task SaveChangesAsync();

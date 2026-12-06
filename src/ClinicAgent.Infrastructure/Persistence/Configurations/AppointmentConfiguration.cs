@@ -41,6 +41,8 @@ public class AppointmentConfiguration : IEntityTypeConfiguration<Appointment>
 
         builder.Property(a => a.ReminderSentAt);
 
+        builder.Property(a => a.ReminderAnsweredAt);
+
         builder.Property(a => a.ReminderUnanswered)
             .IsRequired();
 

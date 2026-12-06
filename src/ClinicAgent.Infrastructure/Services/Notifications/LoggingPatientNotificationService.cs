@@ -13,6 +13,16 @@ public class LoggingPatientNotificationService : IPatientNotificationService
         _logger = logger;
     }
 
+    public Task SendAppointmentReminderAsync(
+        Guid appointmentId, CancellationToken cancellationToken = default)
+    {
+        _logger.LogInformation(
+            "Lembrete de consulta pendente de envio. Consulta: {AppointmentId}",
+            appointmentId);
+
+        return Task.CompletedTask;
+    }
+
     public Task NotifyAppointmentCancelledByClinicAsync(
         Guid appointmentId, CancellationToken cancellationToken = default)
     {

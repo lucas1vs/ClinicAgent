@@ -1,6 +1,7 @@
 using ClinicAgent.Application.Services.Scheduling;
 using ClinicAgent.Application.UseCases.Appointments;
 using ClinicAgent.Application.UseCases.Clinics;
+using ClinicAgent.Application.UseCases.Jobs;
 using ClinicAgent.Application.UseCases.Patients;
 using ClinicAgent.Application.UseCases.Professionals;
 using ClinicAgent.Application.UseCases.Schedule;
@@ -44,9 +45,15 @@ public static class DependencyInjection
         services.AddScoped<GetAvailableSlotsUseCase>();
         services.AddScoped<BookAppointmentUseCase>();
         services.AddScoped<ConfirmAppointmentUseCase>();
+        services.AddScoped<ConfirmAttendanceUseCase>();
         services.AddScoped<CancelAppointmentUseCase>();
         services.AddScoped<CancelAppointmentByClinicUseCase>();
         services.AddScoped<RescheduleAppointmentUseCase>();
+
+        // Rotinas automáticas
+        services.AddScoped<ExpireHoldsUseCase>();
+        services.AddScoped<AppointmentRemindersUseCase>();
+        services.AddScoped<SyncCalendarEventsUseCase>();
 
         // Patient Use Cases
         services.AddScoped<RegisterPatientUseCase>();

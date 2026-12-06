@@ -66,4 +66,25 @@ public sealed class ProfessionalsController : ControllerBase
 
         return Ok(slots.Select(TimeSlotResponse.From));
     }
+
+    // Agenda do profissional para a clínica (inclui quem não respondeu ao lembrete). Período em UTC.
+    [HttpGet("{professionalId:guid}/appointments")]
+    [ProducesResponseType(typeof(IEnumerable<AppointmentResponse>), StatusCodes.Status200OK)]
+    public async Task<ActionResult<IEnumerable<AppointmentResponse>>> ListAppointments(
+        Guid professionalId,
+        [FromQuery] DateTime from,
+        [FromQuery] DateTime to,
+        [FromServices] IAppointmentRepository repository)
+    {
+        if (to <= from)
+            return BadRequest("O fim do período deve ser depois do início.");
+
+        if (to - from > TimeSpan.FromDays(62))
+            return BadRequest("Consulte no máximo 62 dias por vez.");
+
+        var appointments = await repository.ListByProfessionalAsync(
+            professionalId, from.ToUniversalTime(), to.ToUniversalTime());
+
+        return Ok(appointments.Select(AppointmentResponse.From));
+    }
 }

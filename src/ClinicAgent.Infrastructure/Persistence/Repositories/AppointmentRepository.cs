@@ -18,6 +18,49 @@ public class AppointmentRepository : IAppointmentRepository
     public async Task<Appointment?> GetByIdAsync(Guid appointmentId) =>
         await _context.Appointments.FirstOrDefaultAsync(a => a.AppointmentId == appointmentId);
 
+    public async Task<IReadOnlyList<Appointment>> ListExpiredHoldsAsync(DateTime nowUtc) =>
+        await _context.Appointments
+            .Where(a => a.Status == AppointmentStatus.Pending && a.HoldExpiresAt <= nowUtc)
+            .ToListAsync();
+
+    public async Task<IReadOnlyList<Appointment>> ListWithoutReminderAsync(DateTime fromUtc, DateTime toUtc) =>
+        await _context.Appointments
+            .Where(a => a.Status == AppointmentStatus.Confirmed &&
+                        a.ReminderSentAt == null &&
+                        a.StartAt > fromUtc && a.StartAt <= toUtc)
+            .ToListAsync();
+
+    public async Task<IReadOnlyList<Appointment>> ListUnansweredRemindersAsync(DateTime startsBeforeUtc) =>
+        await _context.Appointments
+            .Where(a => a.Status == AppointmentStatus.Confirmed &&
+                        a.ReminderSentAt != null &&
+                        a.ReminderAnsweredAt == null &&
+                        !a.ReminderUnanswered &&
+                        a.StartAt <= startsBeforeUtc)
+            .ToListAsync();
+
+    public async Task<IReadOnlyList<Appointment>> ListCalendarOutOfSyncAsync(DateTime nowUtc) =>
+        await _context.Appointments
+            .Include(a => a.Professional)
+            .Include(a => a.Service)
+            .Include(a => a.Patient)
+            .Where(a =>
+                (a.Status == AppointmentStatus.Confirmed &&
+                 a.GoogleEventId == null &&
+                 a.StartAt > nowUtc &&
+                 a.Professional.GoogleCalendarId != null) ||
+                (a.Status != AppointmentStatus.Confirmed &&
+                 a.Status != AppointmentStatus.Pending &&
+                 a.GoogleEventId != null))
+            .ToListAsync();
+
+    public async Task<IReadOnlyList<Appointment>> ListByProfessionalAsync(
+        Guid professionalId, DateTime fromUtc, DateTime toUtc) =>
+        await _context.Appointments
+            .Where(a => a.ProfessionalId == professionalId && a.StartAt < toUtc && a.EndAt > fromUtc)
+            .OrderBy(a => a.StartAt)
+            .ToListAsync();
+
     public async Task<IReadOnlyList<Appointment>> ListOccupyingAsync(
         Guid professionalId,
         DateTime fromUtc,

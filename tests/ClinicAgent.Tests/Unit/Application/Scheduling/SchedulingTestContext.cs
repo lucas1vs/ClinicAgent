@@ -1,6 +1,7 @@
 using ClinicAgent.Application.Abstractions.Services;
 using ClinicAgent.Application.Services.Scheduling;
 using ClinicAgent.Application.UseCases.Appointments;
+using ClinicAgent.Application.UseCases.Jobs;
 using ClinicAgent.Application.UseCases.Schedule;
 using ClinicAgent.Domain.Entities;
 using ClinicAgent.Domain.Enums;
@@ -85,6 +86,15 @@ public sealed class SchedulingTestContext : IAsyncDisposable
         Time);
 
     public CalendarSync CalendarSync => new(Calendar);
+
+    public ExpireHoldsUseCase ExpireHolds => new(new AppointmentRepository(Context), Time);
+
+    public AppointmentRemindersUseCase Reminders => new(new AppointmentRepository(Context), Notifications, Time);
+
+    public SyncCalendarEventsUseCase SyncCalendar => new(new AppointmentRepository(Context), CalendarSync, Time);
+
+    public ConfirmAttendanceUseCase ConfirmAttendance => new(
+        new AppointmentRepository(Context), new PatientContactAuthorizationRepository(Context), Time);
 
     public BookAppointmentUseCase Book => new(
         new PatientRepository(Context),
@@ -184,6 +194,17 @@ public sealed class FakeCalendarService : ICalendarService
 public sealed class FakeNotificationService : IPatientNotificationService
 {
     public List<Guid> CancelledByClinic { get; } = [];
+    public List<Guid> Reminders { get; } = [];
+    public bool FailReminders { get; set; }
+
+    public Task SendAppointmentReminderAsync(Guid appointmentId, CancellationToken cancellationToken = default)
+    {
+        if (FailReminders)
+            throw new InvalidOperationException("WhatsApp fora do ar (teste).");
+
+        Reminders.Add(appointmentId);
+        return Task.CompletedTask;
+    }
 
     public Task NotifyAppointmentCancelledByClinicAsync(Guid appointmentId, CancellationToken cancellationToken = default)
     {
