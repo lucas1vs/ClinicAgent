@@ -38,7 +38,7 @@ public class PatientContactAuthorization
     {
         if (Status != AuthorizationStatus.Pending)
         {
-            throw new InvalidOperationException("Não é possível aceitar uma autorização que não esteja pendente..");
+            throw new InvalidOperationException("Não é possível aceitar uma autorização que não esteja pendente.");
            
         }
 
@@ -46,11 +46,11 @@ public class PatientContactAuthorization
         RespondedAt = DateTime.UtcNow;
     }
 
-    public void Rejected()
+    public void Reject()
     {
         if (Status != AuthorizationStatus.Pending)
         {
-            throw new InvalidOperationException("Não é possível aceitar uma autorização que não esteja pendente..");
+            throw new InvalidOperationException("Não é possível rejeitar uma autorização que não esteja pendente.");
 
         }
 
