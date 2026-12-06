@@ -92,7 +92,7 @@ docker compose up -d sqlserver
 
 Depois abra `ClinicAgent.sln` no Visual Studio e rode o projeto `ClinicAgent.API` (perfil `http`).
 O `appsettings.Development.json` já aponta para o SQL do Docker
-(`Server=localhost,1433;Database=ClinicAgentDb;User Id=sa;Password=ClinicAgent.Dev123`),
+(`Server=localhost,1434;Database=ClinicAgentDb;User Id=sa;Password=ClinicAgent.Dev123`),
 a API cria o banco sozinha e o Swagger abre no navegador.
 
 **Opção 2: tudo no Docker**
@@ -106,7 +106,7 @@ Swagger em http://localhost:8080/swagger.
 Sem Gmail configurado, o código do OTP aparece no log (janela de saída do VS ou `docker logs clinicagent-api`).
 Para parar: `docker compose down` (os dados ficam no volume; `docker compose down -v` apaga tudo).
 
-Para conectar no banco pelo SSMS ou Azure Data Studio: servidor `localhost,1433`, usuário `sa`,
+Para conectar no banco pelo SSMS ou Azure Data Studio: servidor `localhost,1434`, usuário `sa`,
 senha `ClinicAgent.Dev123`, marcando "Trust server certificate".
 
 ### Passo a passo (sem Docker)
