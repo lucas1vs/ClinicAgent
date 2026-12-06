@@ -15,6 +15,10 @@ public class AppDbContext : DbContext
     public DbSet<Contact> Contacts { get; set; }
     public DbSet<Appointment> Appointments { get; set; }
     public DbSet<Professional> Professionals { get; set; }
+    public DbSet<Clinic> Clinics { get; set; }
+    public DbSet<Service> Services { get; set; }
+    public DbSet<WorkingHours> WorkingHours { get; set; }
+    public DbSet<ScheduleBlock> ScheduleBlocks { get; set; }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

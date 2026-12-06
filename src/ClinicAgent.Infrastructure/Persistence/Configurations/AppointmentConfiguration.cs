@@ -12,6 +12,10 @@ public class AppointmentConfiguration : IEntityTypeConfiguration<Appointment>
     {
         builder.HasKey(a => a.AppointmentId);
 
+        // O Id é gerado pela própria entidade (Guid.NewGuid), não pelo banco.
+        builder.Property(a => a.AppointmentId)
+            .ValueGeneratedNever();
+
         // O banco não guarda o DateTimeKind; ao ler, as datas voltam marcadas como UTC.
         builder.Property(a => a.StartAt)
             .IsRequired()
@@ -26,6 +30,21 @@ public class AppointmentConfiguration : IEntityTypeConfiguration<Appointment>
 
         builder.Property(a => a.CreatedAt)
             .IsRequired();
+
+        builder.Property(a => a.HoldExpiresAt)
+            .IsRequired()
+            .HasConversion(v => v, v => DateTime.SpecifyKind(v, DateTimeKind.Utc));
+
+        builder.Property(a => a.CancelledBy);
+
+        builder.Property(a => a.CancelledAt);
+
+        builder.Property(a => a.ReminderSentAt);
+
+        builder.Property(a => a.ReminderUnanswered)
+            .IsRequired();
+
+        builder.Ignore(a => a.IsActive);
 
         builder.Property(a => a.GoogleCalendarId)
             .HasMaxLength(256);
@@ -50,6 +69,11 @@ public class AppointmentConfiguration : IEntityTypeConfiguration<Appointment>
             .WithMany(p => p.Appointments)
             .HasForeignKey(a => a.ProfessionalId)
             .OnDelete(DeleteBehavior.Restrict);
+
+        // O relacionamento com Service está em ServiceConfiguration.
+
+        // Índice para a busca de reservas vencidas
+        builder.HasIndex(a => new { a.Status, a.HoldExpiresAt });
 
         // Auto relacionamento de reagendamento
         builder.HasOne(a => a.RescheduledFromAppointment)

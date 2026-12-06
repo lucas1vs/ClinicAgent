@@ -25,8 +25,13 @@ namespace ClinicAgent.Infrastructure.Persistence.Migrations
             modelBuilder.Entity("ClinicAgent.Domain.Entities.Appointment", b =>
                 {
                     b.Property<Guid>("AppointmentId")
-                        .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime?>("CancelledAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("CancelledBy")
+                        .HasColumnType("int");
 
                     b.Property<Guid>("ContactId")
                         .HasColumnType("uniqueidentifier");
@@ -45,13 +50,25 @@ namespace ClinicAgent.Infrastructure.Persistence.Migrations
                         .HasMaxLength(512)
                         .HasColumnType("nvarchar(512)");
 
+                    b.Property<DateTime>("HoldExpiresAt")
+                        .HasColumnType("datetime2");
+
                     b.Property<Guid>("PatientId")
                         .HasColumnType("uniqueidentifier");
 
                     b.Property<Guid>("ProfessionalId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<DateTime?>("ReminderSentAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<bool>("ReminderUnanswered")
+                        .HasColumnType("bit");
+
                     b.Property<Guid?>("RescheduledFromAppointmentId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("ServiceId")
                         .HasColumnType("uniqueidentifier");
 
                     b.Property<DateTime>("StartAt")
@@ -70,17 +87,67 @@ namespace ClinicAgent.Infrastructure.Persistence.Migrations
                         .IsUnique()
                         .HasFilter("[RescheduledFromAppointmentId] IS NOT NULL");
 
+                    b.HasIndex("ServiceId");
+
                     b.HasIndex("ProfessionalId", "StartAt")
                         .IsUnique()
                         .HasFilter("[Status] IN (0, 1)");
 
+                    b.HasIndex("Status", "HoldExpiresAt");
+
                     b.ToTable("Appointments");
+                });
+
+            modelBuilder.Entity("ClinicAgent.Domain.Entities.Clinic", b =>
+                {
+                    b.Property<Guid>("ClinicId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Address")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Information")
+                        .HasMaxLength(8000)
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("PhoneNumber")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<string>("PixKey")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("TimeZoneId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.HasKey("ClinicId");
+
+                    b.HasIndex("PhoneNumber")
+                        .IsUnique();
+
+                    b.ToTable("Clinics");
                 });
 
             modelBuilder.Entity("ClinicAgent.Domain.Entities.Contact", b =>
                 {
                     b.Property<Guid>("ContactId")
-                        .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
                     b.Property<DateTime>("CreatedAt")
@@ -105,8 +172,10 @@ namespace ClinicAgent.Infrastructure.Persistence.Migrations
             modelBuilder.Entity("ClinicAgent.Domain.Entities.Patient", b =>
                 {
                     b.Property<Guid>("PatientId")
-                        .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateOnly?>("BirthDate")
+                        .HasColumnType("date");
 
                     b.Property<string>("CpfEncrypted")
                         .IsRequired()
@@ -119,6 +188,13 @@ namespace ClinicAgent.Infrastructure.Persistence.Migrations
                         .HasColumnType("nvarchar(64)");
 
                     b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Email")
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.Property<DateTime?>("EmailVerifiedAt")
                         .HasColumnType("datetime2");
 
                     b.Property<string>("FirstName")
@@ -145,7 +221,6 @@ namespace ClinicAgent.Infrastructure.Persistence.Migrations
             modelBuilder.Entity("ClinicAgent.Domain.Entities.PatientContactAuthorization", b =>
                 {
                     b.Property<Guid>("PatientContactAuthorizationId")
-                        .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
                     b.Property<Guid>("ContactId")
@@ -185,7 +260,9 @@ namespace ClinicAgent.Infrastructure.Persistence.Migrations
             modelBuilder.Entity("ClinicAgent.Domain.Entities.Professional", b =>
                 {
                     b.Property<Guid>("ProfessionalId")
-                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("ClinicId")
                         .HasColumnType("uniqueidentifier");
 
                     b.Property<DateTime>("CreatedAt")
@@ -200,6 +277,10 @@ namespace ClinicAgent.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasMaxLength(100)
                         .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("GoogleCalendarId")
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
 
                     b.Property<bool>("IsActive")
                         .HasColumnType("bit");
@@ -216,7 +297,100 @@ namespace ClinicAgent.Infrastructure.Persistence.Migrations
 
                     b.HasKey("ProfessionalId");
 
+                    b.HasIndex("ClinicId");
+
                     b.ToTable("Professionals");
+                });
+
+            modelBuilder.Entity("ClinicAgent.Domain.Entities.ScheduleBlock", b =>
+                {
+                    b.Property<Guid>("ScheduleBlockId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("EndAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("ProfessionalId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.Property<DateTime>("StartAt")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("ScheduleBlockId");
+
+                    b.HasIndex("ProfessionalId", "StartAt");
+
+                    b.ToTable("ScheduleBlocks");
+                });
+
+            modelBuilder.Entity("ClinicAgent.Domain.Entities.Service", b =>
+                {
+                    b.Property<Guid>("ServiceId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("ClinicId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Description")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<int>("DurationMinutes")
+                        .HasColumnType("int");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<decimal>("Price")
+                        .HasPrecision(10, 2)
+                        .HasColumnType("decimal(10,2)");
+
+                    b.HasKey("ServiceId");
+
+                    b.HasIndex("ClinicId", "Name")
+                        .IsUnique();
+
+                    b.ToTable("Services");
+                });
+
+            modelBuilder.Entity("ClinicAgent.Domain.Entities.WorkingHours", b =>
+                {
+                    b.Property<Guid>("WorkingHoursId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("DayOfWeek")
+                        .HasColumnType("int");
+
+                    b.Property<TimeOnly>("EndTime")
+                        .HasColumnType("time");
+
+                    b.Property<Guid>("ProfessionalId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<TimeOnly>("StartTime")
+                        .HasColumnType("time");
+
+                    b.HasKey("WorkingHoursId");
+
+                    b.HasIndex("ProfessionalId", "DayOfWeek");
+
+                    b.ToTable("WorkingHours", (string)null);
                 });
 
             modelBuilder.Entity("ClinicAgent.Domain.Entities.Appointment", b =>
@@ -244,6 +418,12 @@ namespace ClinicAgent.Infrastructure.Persistence.Migrations
                         .HasForeignKey("ClinicAgent.Domain.Entities.Appointment", "RescheduledFromAppointmentId")
                         .OnDelete(DeleteBehavior.Restrict);
 
+                    b.HasOne("ClinicAgent.Domain.Entities.Service", "Service")
+                        .WithMany("Appointments")
+                        .HasForeignKey("ServiceId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
                     b.Navigation("Contact");
 
                     b.Navigation("Patient");
@@ -251,6 +431,8 @@ namespace ClinicAgent.Infrastructure.Persistence.Migrations
                     b.Navigation("Professional");
 
                     b.Navigation("RescheduledFromAppointment");
+
+                    b.Navigation("Service");
                 });
 
             modelBuilder.Entity("ClinicAgent.Domain.Entities.PatientContactAuthorization", b =>
@@ -279,9 +461,60 @@ namespace ClinicAgent.Infrastructure.Persistence.Migrations
                     b.Navigation("RequestedByContact");
                 });
 
+            modelBuilder.Entity("ClinicAgent.Domain.Entities.Professional", b =>
+                {
+                    b.HasOne("ClinicAgent.Domain.Entities.Clinic", "Clinic")
+                        .WithMany("Professionals")
+                        .HasForeignKey("ClinicId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Clinic");
+                });
+
+            modelBuilder.Entity("ClinicAgent.Domain.Entities.ScheduleBlock", b =>
+                {
+                    b.HasOne("ClinicAgent.Domain.Entities.Professional", "Professional")
+                        .WithMany("ScheduleBlocks")
+                        .HasForeignKey("ProfessionalId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Professional");
+                });
+
+            modelBuilder.Entity("ClinicAgent.Domain.Entities.Service", b =>
+                {
+                    b.HasOne("ClinicAgent.Domain.Entities.Clinic", "Clinic")
+                        .WithMany("Services")
+                        .HasForeignKey("ClinicId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Clinic");
+                });
+
+            modelBuilder.Entity("ClinicAgent.Domain.Entities.WorkingHours", b =>
+                {
+                    b.HasOne("ClinicAgent.Domain.Entities.Professional", "Professional")
+                        .WithMany("WorkingHours")
+                        .HasForeignKey("ProfessionalId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Professional");
+                });
+
             modelBuilder.Entity("ClinicAgent.Domain.Entities.Appointment", b =>
                 {
                     b.Navigation("RescheduledToAppointment");
+                });
+
+            modelBuilder.Entity("ClinicAgent.Domain.Entities.Clinic", b =>
+                {
+                    b.Navigation("Professionals");
+
+                    b.Navigation("Services");
                 });
 
             modelBuilder.Entity("ClinicAgent.Domain.Entities.Contact", b =>
@@ -301,6 +534,15 @@ namespace ClinicAgent.Infrastructure.Persistence.Migrations
                 });
 
             modelBuilder.Entity("ClinicAgent.Domain.Entities.Professional", b =>
+                {
+                    b.Navigation("Appointments");
+
+                    b.Navigation("ScheduleBlocks");
+
+                    b.Navigation("WorkingHours");
+                });
+
+            modelBuilder.Entity("ClinicAgent.Domain.Entities.Service", b =>
                 {
                     b.Navigation("Appointments");
                 });

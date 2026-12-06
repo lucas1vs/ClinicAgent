@@ -11,6 +11,10 @@ public class ContactConfiguration : IEntityTypeConfiguration<Contact>
     {
         builder.HasKey(c => c.ContactId);
 
+        // O Id é gerado pela própria entidade (Guid.NewGuid), não pelo banco.
+        builder.Property(c => c.ContactId)
+            .ValueGeneratedNever();
+
         builder.Property(c => c.PhoneNumber)
             .IsRequired()
             .HasMaxLength(20);

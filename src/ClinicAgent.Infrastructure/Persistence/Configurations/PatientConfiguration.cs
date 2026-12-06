@@ -11,6 +11,10 @@ public class PatientConfiguration : IEntityTypeConfiguration<Patient>
     {
         builder.HasKey(p => p.PatientId);
 
+        // O Id é gerado pela própria entidade (Guid.NewGuid), não pelo banco.
+        builder.Property(p => p.PatientId)
+            .ValueGeneratedNever();
+
         builder.Property(p => p.FirstName)
             .IsRequired()
             .HasMaxLength(100);
@@ -29,6 +33,15 @@ public class PatientConfiguration : IEntityTypeConfiguration<Patient>
         builder.Property(p => p.CpfEncrypted)
             .IsRequired()
             .HasMaxLength(512);
+
+        builder.Property(p => p.Email)
+            .HasMaxLength(256);
+
+        builder.Property(p => p.EmailVerifiedAt);
+
+        builder.Property(p => p.BirthDate);
+
+        builder.Ignore(p => p.IsEmailVerified);
 
         builder.Property(p => p.CreatedAt)
             .IsRequired();

@@ -12,6 +12,10 @@ public class PatientContactAuthorizationConfiguration
     {
         builder.HasKey(a => a.PatientContactAuthorizationId);
 
+        // O Id é gerado pela própria entidade (Guid.NewGuid), não pelo banco.
+        builder.Property(a => a.PatientContactAuthorizationId)
+            .ValueGeneratedNever();
+
         builder.Property(a => a.Status)
             .IsRequired();
 
