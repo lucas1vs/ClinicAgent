@@ -55,6 +55,7 @@ public static class DependencyInjection
         }
         else
         {
+            // Sem senha de app o envio fica só no log (o código aparece lá em desenvolvimento).
             services.AddSingleton<IEmailService, LoggingEmailService>();
         }
 

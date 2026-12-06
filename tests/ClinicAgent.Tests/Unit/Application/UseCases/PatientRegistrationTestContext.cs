@@ -16,9 +16,25 @@ public sealed class FakeEmailService : IEmailService
 
     public string LastCode => Sent[^1].Code;
 
+    public List<string> TestEmails { get; } = new();
+
+    public string ProviderName => "Fake";
+
+    public Task SendTestEmailAsync(string email, CancellationToken cancellationToken = default)
+    {
+        TestEmails.Add(email);
+        return Task.CompletedTask;
+    }
+
+    // Simula o Gmail fora do ar.
+    public bool Fail { get; set; }
+
     public Task SendEmailVerificationCodeAsync(
         string email, string patientFirstName, string verificationCode, CancellationToken cancellationToken = default)
     {
+        if (Fail)
+            throw new EmailDeliveryException("Gmail fora do ar (teste).");
+
         Sent.Add((email, verificationCode));
         return Task.CompletedTask;
     }

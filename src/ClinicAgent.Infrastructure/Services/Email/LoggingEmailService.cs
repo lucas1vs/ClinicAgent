@@ -17,6 +17,17 @@ public sealed class LoggingEmailService : IEmailService
         _environment = environment;
     }
 
+    public string ProviderName => "Log (e-mail não configurado)";
+
+    public Task SendTestEmailAsync(string email, CancellationToken cancellationToken = default)
+    {
+        _logger.LogWarning(
+            "E-mail não configurado: o teste para {Email} não foi enviado. Defina Email:GmailAddress e Email:GmailAppPassword.",
+            email);
+
+        return Task.CompletedTask;
+    }
+
     public Task SendEmailVerificationCodeAsync(
         string email,
         string patientFirstName,
