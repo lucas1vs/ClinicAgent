@@ -16,7 +16,7 @@ public class ScheduledJobsTests
         await using var ctx = await CreateAsync();
         var old = await ctx.BookAsync(Local(Tuesday, 9));
         ctx.Time.Advance(TimeSpan.FromMinutes(20));
-        var recent = await ctx.BookAsync(Local(Tuesday, 10));
+        var recent = await ctx.BookAsync(Local(Tuesday, 10, 30));
         ctx.Time.Advance(TimeSpan.FromMinutes(15));
 
         var count = await ctx.ExpireHolds.ExecuteAsync();
