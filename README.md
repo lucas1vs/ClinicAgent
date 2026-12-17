@@ -2,18 +2,39 @@
 
 Automação do agendamento e do gerenciamento de consultas em clínicas e consultórios, pelo WhatsApp, usando inteligência artificial.
 
-> 🚧 **Projeto em desenvolvimento.** Nesta primeira etapa, o foco está no backend: domínio, modelagem de dados e arquitetura. As integrações com WhatsApp, IA e Google Calendar fazem parte do roadmap.
+> 🚧 **Projeto em desenvolvimento.** O backend de agendamento está pronto e testado: regras da agenda, cadastro de pacientes com confirmação de e-mail e integração com o Google Agenda. As ferramentas que a IA vai usar já existem; o agente conversacional (IA local com Ollama) está em construção. O WhatsApp entra quando houver uma clínica contratante.
 
 ## Ideia do projeto
 
 Muitas clínicas dependem de uma pessoa respondendo mensagens o dia todo para marcar, remarcar e cancelar consultas. O ClinicAgent propõe outro fluxo:
 
-1. O paciente (ou um familiar autorizado) envia uma mensagem pelo WhatsApp.
-2. A IA **interpreta a mensagem** e identifica a intenção (marcar, remarcar, cancelar, consultar).
+1. O paciente (ou um familiar autorizado) envia uma mensagem.
+2. A IA **interpreta a mensagem** e escolhe a ação (marcar, remarcar, cancelar, consultar) e os parâmetros.
 3. O **sistema aplica as regras de negócio** e é ele quem efetivamente cria ou altera o agendamento, não a IA.
-4. A agenda é sincronizada com o Google Calendar.
+4. A agenda é sincronizada com o Google Agenda.
 
 Essa separação é proposital: a IA entende a linguagem, e as regras ficam em código, testáveis e previsíveis.
+
+## Estado atual
+
+| Pronto | Em construção | Roadmap |
+|--------|---------------|---------|
+| Regras de agendamento: reserva de 30 min, confirmação, remarcação, cancelamento, antecedência mínima de 5 h, máxima de 30 dias, prazo de 4 h para alterar, 2 remarcações por dia | Ferramentas do assistente de IA (`SchedulingTools`): prontas e testadas, ainda sem o agente que as chama | Agente conversacional com IA local (Ollama, via Microsoft.Extensions.AI) |
+| Bloqueios de agenda pela clínica, com cancelamento das consultas do período | | Interface de chat para demonstração |
+| Cadastro de paciente com confirmação de e-mail (OTP), dependentes menores, autorização de contatos | | Envio real de lembretes e avisos ao paciente (hoje vão para o log) |
+| CPF protegido (HMAC para busca, AES-GCM para guardar) | | Integração com o WhatsApp (Meta), quando houver clínica contratante |
+| Google Agenda por profissional (OAuth): horários ocupados, evento ao confirmar, ajuste ao remarcar e cancelar | | |
+| Rotinas automáticas: expiração de reservas, lembretes e sincronização com o Google | | |
+| Docker Compose (API + SQL Server) e 240 testes automatizados | | |
+
+## Destaques técnicos
+
+- **Regras no domínio e nos casos de uso.** Antecedências, prazos e limites ficam em `Domain/Policies/SchedulingPolicy.cs`; as transições de estado da consulta e da autorização de contatos ficam dentro das entidades. As regras estão descritas em [`docs/regras-de-negocio.md`](docs/regras-de-negocio.md).
+- **Reserva temporária.** A consulta nasce `Pending` e segura o horário por 30 minutos. Sem confirmação, uma rotina automática a marca como `Expired` e o horário volta a ficar livre. Um índice único no banco impede duas consultas ativas no mesmo horário do mesmo profissional.
+- **Disponibilidade real.** Horário livre = expediente do profissional, menos bloqueios, menos consultas ativas, menos eventos do Google Agenda. Se o Google ficar fora do ar, marcar falha com 503 em vez de arriscar marcação dupla.
+- **Dados sensíveis.** CPF guardado com AES-GCM e buscado por HMAC; código de verificação do e-mail com validade, limite de tentativas e de reenvios; acesso de cada profissional ao Google Agenda guardado criptografado.
+- **Ferramentas para a IA (tool calling).** `Application/Assistant/SchedulingTools` expõe as ações de agendamento como métodos com descrição para o LLM. Cada ferramenta só chama um caso de uso existente; a identidade de quem conversa (`AssistantSession`, com clínica e contato) vem do servidor, nunca do LLM, e os ids que o LLM envia são conferidos contra a clínica da sessão.
+- **Testes.** Domínio, casos de uso, infraestrutura (persistência com SQLite em memória) e integração da API com `WebApplicationFactory`.
 
 ## Autorização de contatos vinculados ao paciente
 
@@ -37,39 +58,49 @@ Qualquer transição fora dessas regras lança `InvalidOperationException`, e as
 
 ## Tecnologias
 
-- C#
-- .NET 10 (LTS)
-- Entity Framework Core
-- SQL Server
+- C# e .NET 10 (LTS), ASP.NET Core (Web API, Swagger)
+- Entity Framework Core com SQL Server (migrations)
+- FluentValidation
+- Google Calendar API com OAuth 2.0 (Google.Apis.Auth)
+- MailKit (envio de e-mail pelo Gmail)
+- xUnit, SQLite em memória e `WebApplicationFactory` nos testes
+- Docker e Docker Compose
 
 ## Arquitetura
 
-O projeto é organizado em camadas:
+O projeto é organizado em camadas (Clean Architecture):
 
 ```text
 ClinicAgent/
 ├── src/
-│   ├── ClinicAgent.Domain/          Entidades, enums e regras de negócio
-│   ├── ClinicAgent.Application/     Casos de uso, abstrações e validadores
-│   ├── ClinicAgent.Infrastructure/  Persistência (EF Core) e serviços externos
+│   ├── ClinicAgent.Domain/          Entidades, enums, value objects e políticas da agenda
+│   ├── ClinicAgent.Application/     Casos de uso, abstrações, validadores e ferramentas do assistente
+│   ├── ClinicAgent.Infrastructure/  Persistência (EF Core), Google Agenda, e-mail, segurança e rotinas
 │   └── ClinicAgent.API/             Endpoints, configuração e injeção de dependência
 ├── tests/
 │   └── ClinicAgent.Tests/           Testes automatizados (xUnit)
-├── ClinicAgent.sln
-└── README.md
+├── docs/regras-de-negocio.md
+├── docker-compose.yml
+└── ClinicAgent.sln
 ```
 
 | Projeto | Responsabilidade |
 |---------|------------------|
-| `ClinicAgent.Domain` | `Entities/` e `Enums/`. As regras de transição de estado ficam dentro das entidades. |
-| `ClinicAgent.Application` | `Abstractions/Persistence` (interfaces de repositório), `Abstractions/Services` (IA, WhatsApp etc.), `UseCases/<Funcionalidade>` e `Validators/`. |
-| `ClinicAgent.Infrastructure` | `Persistence/Context`, `Persistence/Configurations`, `Persistence/Migrations`, `Persistence/Repositories` e `Services/<Integração>`. |
-| `ClinicAgent.API` | `Controllers/`, `DTOs/<Funcionalidade>` e `Program.cs`. |
-| `ClinicAgent.Tests` | `Unit/Domain`, `Unit/Application` e `Unit/Infrastructure`, com SQLite em memória para testes de persistência. |
+| `ClinicAgent.Domain` | `Entities/`, `Enums/`, `ValueObjects/` (CPF) e `Policies/` (regras da agenda). As regras de transição de estado ficam dentro das entidades. |
+| `ClinicAgent.Application` | `UseCases/<Funcionalidade>`, `Validators/`, `Services/Scheduling` (disponibilidade), `Abstractions/Persistence` (repositórios), `Abstractions/Services` (agenda, e-mail, CPF, notificações) e `Assistant/` (ferramentas do assistente de IA). |
+| `ClinicAgent.Infrastructure` | `Persistence/` (contexto, configurações, migrations e repositórios), `Services/Calendar`, `Services/Email`, `Services/Security`, `Services/Notifications` e `BackgroundJobs/`. |
+| `ClinicAgent.API` | `Controllers/`, `DTOs/<Funcionalidade>`, tratamento de erros e `Program.cs`. |
+| `ClinicAgent.Tests` | `Unit/Domain`, `Unit/Application`, `Unit/Infrastructure` (SQLite em memória) e `Integration/Api`. |
 
 ### Entidades principais
 
-`Patient`, `Contact`, `PatientContactAuthorization`, `Professional` e `Appointment`.
+`Clinic`, `Service`, `Professional`, `WorkingHours`, `ScheduleBlock`, `Patient`, `Contact`, `PatientContactAuthorization`, `EmailVerification`, `Appointment` e `GoogleCalendarConnection`.
+
+### Limitações conhecidas
+
+- **A API ainda não tem autenticação.** As rotas recebem os ids (inclusive o do contato) no corpo da requisição. Ela serve para desenvolvimento e demonstração, não para uso em produção.
+- **Lembretes e avisos ao paciente ainda não são enviados:** a rotina gera o lembrete e o registra no log, até existir um canal (WhatsApp).
+- **O agente de IA ainda não existe:** as ferramentas estão prontas e testadas, mas nenhuma rota conversa com um LLM.
 
 ## Como executar
 
@@ -256,11 +287,15 @@ mas confirmar e cancelar continuam funcionando e o evento é ajustado depois.
 - [x] Banco de dados com EF Core e SQL Server (migrations)
 - [x] Fluxo de autorização de contatos vinculados ao paciente
 - [x] Endpoints da API para clínica, serviços, profissionais, agenda e agendamentos
+- [x] Regras de agendamento (reserva, confirmação, remarcação, cancelamento, antecedências e limites)
 - [x] Cadastro do paciente com confirmação de e-mail (OTP) e dependentes menores
-- [x] Testes automatizados das regras de domínio
-- [ ] Integração com o WhatsApp
-- [ ] Interpretação de mensagens com IA (Meta)
-- [x] Integração com o Google Calendar
+- [x] Integração com o Google Agenda (OAuth por profissional)
+- [x] Rotinas automáticas (expiração de reservas, lembretes, sincronização)
+- [x] Docker Compose
+- [x] Ferramentas de agendamento para o assistente de IA (tool calling)
+- [ ] Agente conversacional com IA local (Ollama, via Microsoft.Extensions.AI)
+- [ ] Interface de chat para demonstração
+- [ ] Integração com o WhatsApp (Meta)
 
 ## Autor
 
