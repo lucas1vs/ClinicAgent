@@ -1,3 +1,4 @@
+using ClinicAgent.Application.Assistant;
 using ClinicAgent.Application.Services.Scheduling;
 using ClinicAgent.Application.UseCases.Appointments;
 using ClinicAgent.Application.UseCases.Clinics;
@@ -53,6 +54,9 @@ public static class DependencyInjection
         services.AddScoped<CancelAppointmentUseCase>();
         services.AddScoped<CancelAppointmentByClinicUseCase>();
         services.AddScoped<RescheduleAppointmentUseCase>();
+
+        // Assistente (ferramentas que o LLM chama)
+        services.AddScoped<SchedulingToolsFactory>();
 
         // Rotinas automáticas
         services.AddScoped<ExpireHoldsUseCase>();

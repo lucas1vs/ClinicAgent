@@ -1,0 +1,215 @@
+using ClinicAgent.Application.Assistant;
+using ClinicAgent.Application.UseCases.Appointments;
+using ClinicAgent.Domain.Entities;
+using ClinicAgent.Domain.Enums;
+using ClinicAgent.Infrastructure.Persistence.Repositories;
+using ClinicAgent.Tests.Unit.Application.Scheduling;
+using Microsoft.EntityFrameworkCore;
+using static ClinicAgent.Tests.Unit.Application.Scheduling.SchedulingTestContext;
+
+namespace ClinicAgent.Tests.Unit.Application.Assistant;
+
+// "Agora" no contexto é segunda 07/12/2026, 09:00 em São Paulo. Os horários que o LLM
+// manda e recebe são locais da clínica; no banco ficam em UTC (São Paulo = UTC-3).
+public class SchedulingToolsTests
+{
+    private static SchedulingTools CreateTools(SchedulingTestContext ctx, Guid? clinicId = null, Guid? contactId = null)
+    {
+        var factory = new SchedulingToolsFactory(
+            new ClinicRepository(ctx.Context),
+            new ServiceRepository(ctx.Context),
+            new ProfessionalRepository(ctx.Context),
+            new PatientContactAuthorizationRepository(ctx.Context),
+            new GetAvailableSlotsUseCase(
+                new ProfessionalRepository(ctx.Context), new ServiceRepository(ctx.Context), ctx.Availability),
+            ctx.Book,
+            ctx.Confirm,
+            ctx.Reschedule,
+            ctx.Cancel);
+
+        return factory.Create(new AssistantSession(clinicId ?? ctx.Clinic.ClinicId, contactId ?? ctx.Contact.ContactId));
+    }
+
+    private static DateTime LocalTime(DateOnly date, int hour) => date.ToDateTime(new TimeOnly(hour, 0));
+
+    [Fact]
+    public async Task ListarServicos_ShouldReturnActiveServicesOfClinic()
+    {
+        await using var ctx = await CreateAsync();
+
+        var result = await CreateTools(ctx).ListarServicosAsync();
+
+        Assert.True(result.Success);
+        var service = Assert.Single(result.Data!);
+        Assert.Equal("Limpeza de pele", service.Name);
+        Assert.Equal(60, service.DurationMinutes);
+    }
+
+    [Fact]
+    public async Task ListarProfissionais_ShouldReturnProfessionalsOfClinic()
+    {
+        await using var ctx = await CreateAsync();
+
+        var result = await CreateTools(ctx).ListarProfissionaisAsync();
+
+        var professional = Assert.Single(result.Data!);
+        Assert.Equal("Ana Souza", professional.Name);
+    }
+
+    [Fact]
+    public async Task ListarPacientes_ShouldReturnPatientsAuthorizedForContact()
+    {
+        await using var ctx = await CreateAsync();
+
+        var result = await CreateTools(ctx).ListarPacientesAsync();
+
+        var patient = Assert.Single(result.Data!);
+        Assert.Equal(ctx.Patient.PatientId, patient.PatientId);
+    }
+
+    [Fact]
+    public async Task ListarHorariosLivres_ShouldReturnLocalTimes()
+    {
+        await using var ctx = await CreateAsync();
+
+        var result = await CreateTools(ctx).ListarHorariosLivresAsync(
+            ctx.Professional.ProfessionalId, ctx.Service.ServiceId, Tuesday);
+
+        Assert.True(result.Success);
+        Assert.Equal("2026-12-08T08:00", result.Data![0].Start);
+        Assert.Equal("2026-12-08T09:00", result.Data[0].End);
+        Assert.DoesNotContain(result.Data, s => s.Start == "2026-12-08T12:00");
+    }
+
+    [Fact]
+    public async Task ListarHorariosLivres_WithTooManyDays_ShouldFailWithMessage()
+    {
+        await using var ctx = await CreateAsync();
+
+        var result = await CreateTools(ctx).ListarHorariosLivresAsync(
+            ctx.Professional.ProfessionalId, ctx.Service.ServiceId, Tuesday, dias: 30);
+
+        Assert.False(result.Success);
+        Assert.Contains("7 dias", result.Error);
+    }
+
+    [Fact]
+    public async Task MarcarConsulta_ShouldConvertLocalTimeToUtcAndCreatePendingAppointment()
+    {
+        await using var ctx = await CreateAsync();
+
+        var result = await CreateTools(ctx).MarcarConsultaAsync(
+            ctx.Patient.PatientId, ctx.Professional.ProfessionalId, ctx.Service.ServiceId, LocalTime(Tuesday, 9));
+
+        Assert.True(result.Success);
+        Assert.Equal("Pending", result.Data!.Status);
+        Assert.Equal("2026-12-08T09:00", result.Data.Start);
+
+        var saved = await ctx.Context.Set<Appointment>().SingleAsync();
+        Assert.Equal(Local(Tuesday, 9), saved.StartAt);
+        Assert.Equal(ctx.Contact.ContactId, saved.ContactId);
+    }
+
+    [Fact]
+    public async Task MarcarConsulta_BreakingBusinessRule_ShouldReturnUseCaseMessage()
+    {
+        await using var ctx = await CreateAsync();
+
+        // Menos de 5 horas de antecedência.
+        var result = await CreateTools(ctx).MarcarConsultaAsync(
+            ctx.Patient.PatientId, ctx.Professional.ProfessionalId, ctx.Service.ServiceId, LocalTime(Monday, 13));
+
+        Assert.False(result.Success);
+        Assert.False(string.IsNullOrWhiteSpace(result.Error));
+        Assert.Empty(await ctx.Context.Set<Appointment>().ToListAsync());
+    }
+
+    [Fact]
+    public async Task MarcarConsulta_WithProfessionalOfAnotherClinic_ShouldFail()
+    {
+        await using var ctx = await CreateAsync();
+
+        // A sessão é de outra clínica: o id do profissional mandado pelo LLM não pode ser aceito.
+        var result = await CreateTools(ctx, clinicId: Guid.NewGuid()).MarcarConsultaAsync(
+            ctx.Patient.PatientId, ctx.Professional.ProfessionalId, ctx.Service.ServiceId, LocalTime(Tuesday, 9));
+
+        Assert.False(result.Success);
+        Assert.Empty(await ctx.Context.Set<Appointment>().ToListAsync());
+    }
+
+    [Fact]
+    public async Task MarcarConsulta_ForPatientNotAuthorizedForContact_ShouldFail()
+    {
+        await using var ctx = await CreateAsync();
+        var stranger = new Contact("+5511888888888");
+        ctx.Context.Add(stranger);
+        await ctx.Context.SaveChangesAsync();
+
+        var result = await CreateTools(ctx, contactId: stranger.ContactId).MarcarConsultaAsync(
+            ctx.Patient.PatientId, ctx.Professional.ProfessionalId, ctx.Service.ServiceId, LocalTime(Tuesday, 9));
+
+        Assert.False(result.Success);
+        Assert.Contains("autorizado", result.Error);
+    }
+
+    [Fact]
+    public async Task ConfirmarConsulta_ShouldConfirmAndCreateCalendarEvent()
+    {
+        await using var ctx = await CreateAsync();
+        var tools = CreateTools(ctx);
+        var booked = await tools.MarcarConsultaAsync(
+            ctx.Patient.PatientId, ctx.Professional.ProfessionalId, ctx.Service.ServiceId, LocalTime(Tuesday, 9));
+
+        var result = await tools.ConfirmarConsultaAsync(booked.Data!.AppointmentId);
+
+        Assert.True(result.Success);
+        Assert.Equal("Confirmed", result.Data!.Status);
+        Assert.Single(ctx.Calendar.Events);
+    }
+
+    [Fact]
+    public async Task RemarcarConsulta_ShouldMoveToNewLocalTime()
+    {
+        await using var ctx = await CreateAsync();
+        var appointment = await ctx.BookAndConfirmAsync(Local(Tuesday, 9));
+
+        var result = await CreateTools(ctx).RemarcarConsultaAsync(appointment.AppointmentId, LocalTime(Tuesday, 14));
+
+        Assert.True(result.Success);
+        Assert.Equal("2026-12-08T14:00", result.Data!.Start);
+
+        ctx.Context.ChangeTracker.Clear();
+        var old = await ctx.Context.Set<Appointment>().SingleAsync(a => a.AppointmentId == appointment.AppointmentId);
+        Assert.NotEqual(AppointmentStatus.Confirmed, old.Status);
+    }
+
+    [Fact]
+    public async Task CancelarConsulta_ShouldCancelAndRemoveCalendarEvent()
+    {
+        await using var ctx = await CreateAsync();
+        var appointment = await ctx.BookAndConfirmAsync(Local(Tuesday, 9));
+
+        var result = await CreateTools(ctx).CancelarConsultaAsync(appointment.AppointmentId);
+
+        Assert.True(result.Success);
+        Assert.Empty(ctx.Calendar.Events);
+
+        ctx.Context.ChangeTracker.Clear();
+        var saved = await ctx.Context.Set<Appointment>().SingleAsync();
+        Assert.Equal(AppointmentStatus.Cancelled, saved.Status);
+    }
+
+    [Fact]
+    public async Task CancelarConsulta_FromAnotherContact_ShouldFail()
+    {
+        await using var ctx = await CreateAsync();
+        var appointment = await ctx.BookAndConfirmAsync(Local(Tuesday, 9));
+        var stranger = new Contact("+5511888888888");
+        ctx.Context.Add(stranger);
+        await ctx.Context.SaveChangesAsync();
+
+        var result = await CreateTools(ctx, contactId: stranger.ContactId).CancelarConsultaAsync(appointment.AppointmentId);
+
+        Assert.False(result.Success);
+    }
+}
