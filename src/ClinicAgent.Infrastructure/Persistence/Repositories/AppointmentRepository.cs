@@ -61,6 +61,20 @@ public class AppointmentRepository : IAppointmentRepository
             .OrderBy(a => a.StartAt)
             .ToListAsync();
 
+    public async Task<IReadOnlyList<Appointment>> ListUpcomingByPatientsAsync(
+        Guid clinicId, IReadOnlyCollection<Guid> patientIds, DateTime nowUtc) =>
+        await _context.Appointments
+            .Include(a => a.Patient)
+            .Include(a => a.Service)
+            .Include(a => a.Professional)
+            .Where(a => a.Professional.ClinicId == clinicId &&
+                        patientIds.Contains(a.PatientId) &&
+                        a.StartAt > nowUtc &&
+                        (a.Status == AppointmentStatus.Confirmed ||
+                         (a.Status == AppointmentStatus.Pending && a.HoldExpiresAt > nowUtc)))
+            .OrderBy(a => a.StartAt)
+            .ToListAsync();
+
     public async Task<IReadOnlyList<Appointment>> ListOccupyingAsync(
         Guid professionalId,
         DateTime fromUtc,

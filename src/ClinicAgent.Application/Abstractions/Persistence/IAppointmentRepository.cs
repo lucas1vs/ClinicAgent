@@ -41,6 +41,11 @@ public interface IAppointmentRepository
     // Agenda do profissional no período (para a clínica acompanhar).
     Task<IReadOnlyList<Appointment>> ListByProfessionalAsync(Guid professionalId, DateTime fromUtc, DateTime toUtc);
 
+    // Próximas consultas ativas dos pacientes na clínica (confirmadas ou com reserva válida), com
+    // paciente, serviço e profissional carregados. Usada pelo assistente para "minhas consultas".
+    Task<IReadOnlyList<Appointment>> ListUpcomingByPatientsAsync(
+        Guid clinicId, IReadOnlyCollection<Guid> patientIds, DateTime nowUtc);
+
     Task AddAsync(Appointment appointment);
 
     Task SaveChangesAsync();

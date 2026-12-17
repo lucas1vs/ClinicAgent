@@ -10,32 +10,38 @@ public sealed class SchedulingToolsFactory
     private readonly IServiceRepository _serviceRepository;
     private readonly IProfessionalRepository _professionalRepository;
     private readonly IPatientContactAuthorizationRepository _authorizationRepository;
+    private readonly IAppointmentRepository _appointmentRepository;
     private readonly GetAvailableSlotsUseCase _getAvailableSlots;
     private readonly BookAppointmentUseCase _book;
     private readonly ConfirmAppointmentUseCase _confirm;
     private readonly RescheduleAppointmentUseCase _reschedule;
     private readonly CancelAppointmentUseCase _cancel;
+    private readonly TimeProvider _timeProvider;
 
     public SchedulingToolsFactory(
         IClinicRepository clinicRepository,
         IServiceRepository serviceRepository,
         IProfessionalRepository professionalRepository,
         IPatientContactAuthorizationRepository authorizationRepository,
+        IAppointmentRepository appointmentRepository,
         GetAvailableSlotsUseCase getAvailableSlots,
         BookAppointmentUseCase book,
         ConfirmAppointmentUseCase confirm,
         RescheduleAppointmentUseCase reschedule,
-        CancelAppointmentUseCase cancel)
+        CancelAppointmentUseCase cancel,
+        TimeProvider timeProvider)
     {
         _clinicRepository = clinicRepository;
         _serviceRepository = serviceRepository;
         _professionalRepository = professionalRepository;
         _authorizationRepository = authorizationRepository;
+        _appointmentRepository = appointmentRepository;
         _getAvailableSlots = getAvailableSlots;
         _book = book;
         _confirm = confirm;
         _reschedule = reschedule;
         _cancel = cancel;
+        _timeProvider = timeProvider;
     }
 
     public SchedulingTools Create(AssistantSession session) => new(
@@ -44,9 +50,11 @@ public sealed class SchedulingToolsFactory
         _serviceRepository,
         _professionalRepository,
         _authorizationRepository,
+        _appointmentRepository,
         _getAvailableSlots,
         _book,
         _confirm,
         _reschedule,
-        _cancel);
+        _cancel,
+        _timeProvider);
 }
