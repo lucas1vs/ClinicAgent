@@ -21,11 +21,13 @@ public sealed class SchedulingTools
     private readonly IServiceRepository _serviceRepository;
     private readonly IProfessionalRepository _professionalRepository;
     private readonly IPatientContactAuthorizationRepository _authorizationRepository;
+    private readonly IAppointmentRepository _appointmentRepository;
     private readonly GetAvailableSlotsUseCase _getAvailableSlots;
     private readonly BookAppointmentUseCase _book;
     private readonly ConfirmAppointmentUseCase _confirm;
     private readonly RescheduleAppointmentUseCase _reschedule;
     private readonly CancelAppointmentUseCase _cancel;
+    private readonly TimeProvider _timeProvider;
 
     public SchedulingTools(
         AssistantSession session,
@@ -33,22 +35,26 @@ public sealed class SchedulingTools
         IServiceRepository serviceRepository,
         IProfessionalRepository professionalRepository,
         IPatientContactAuthorizationRepository authorizationRepository,
+        IAppointmentRepository appointmentRepository,
         GetAvailableSlotsUseCase getAvailableSlots,
         BookAppointmentUseCase book,
         ConfirmAppointmentUseCase confirm,
         RescheduleAppointmentUseCase reschedule,
-        CancelAppointmentUseCase cancel)
+        CancelAppointmentUseCase cancel,
+        TimeProvider timeProvider)
     {
         _session = session;
         _clinicRepository = clinicRepository;
         _serviceRepository = serviceRepository;
         _professionalRepository = professionalRepository;
         _authorizationRepository = authorizationRepository;
+        _appointmentRepository = appointmentRepository;
         _getAvailableSlots = getAvailableSlots;
         _book = book;
         _confirm = confirm;
         _reschedule = reschedule;
         _cancel = cancel;
+        _timeProvider = timeProvider;
     }
 
     [Description("Lista os serviços ativos da clínica, com duração em minutos e preço.")]
@@ -82,6 +88,31 @@ public sealed class SchedulingTools
             .Select(p => new PatientInfo(p.PatientId, $"{p.FirstName} {p.LastName}"))
             .ToList());
     }
+
+    [Description("Lista as próximas consultas ativas (confirmadas ou reservadas) dos pacientes deste contato. " +
+                 "Use para descobrir o id da consulta antes de confirmar, remarcar ou cancelar.")]
+    public Task<ToolResult<IReadOnlyList<MyAppointmentInfo>>> ListarMinhasConsultasAsync() =>
+        RunAsync(async () =>
+        {
+            var timeZone = await GetClinicTimeZoneAsync();
+            var patients = await _authorizationRepository.ListAuthorizedPatientsAsync(_session.ContactId);
+            var nowUtc = _timeProvider.GetUtcNow().UtcDateTime;
+
+            var appointments = await _appointmentRepository.ListUpcomingByPatientsAsync(
+                patients.Select(p => p.PatientId).ToList(), nowUtc);
+
+            return (IReadOnlyList<MyAppointmentInfo>)appointments
+                .Where(a => a.Professional.ClinicId == _session.ClinicId)
+                .Select(a => new MyAppointmentInfo(
+                    a.AppointmentId,
+                    a.Status.ToString(),
+                    FormatLocal(a.StartAt, timeZone),
+                    FormatLocal(a.EndAt, timeZone),
+                    $"{a.Patient.FirstName} {a.Patient.LastName}",
+                    a.Service.Name,
+                    $"{a.Professional.FirstName} {a.Professional.LastName}"))
+                .ToList();
+        });
 
     [Description("Lista os horários livres de um profissional para um serviço, no horário local da clínica.")]
     public Task<ToolResult<IReadOnlyList<SlotInfo>>> ListarHorariosLivresAsync(
@@ -128,6 +159,7 @@ public sealed class SchedulingTools
         RunAsync(async () =>
         {
             var timeZone = await GetClinicTimeZoneAsync();
+            await EnsureAppointmentOfClinicAsync(appointmentId);
             var appointment = await _confirm.ExecuteAsync(appointmentId, _session.ContactId);
             return ToInfo(appointment, timeZone);
         });
@@ -139,6 +171,7 @@ public sealed class SchedulingTools
         RunAsync(async () =>
         {
             var timeZone = await GetClinicTimeZoneAsync();
+            await EnsureAppointmentOfClinicAsync(appointmentId);
             var appointment = await _reschedule.ExecuteAsync(appointmentId, _session.ContactId, ToUtc(novoInicio, timeZone));
             return ToInfo(appointment, timeZone);
         });
@@ -148,6 +181,7 @@ public sealed class SchedulingTools
         [Description("Id da consulta.")] Guid appointmentId) =>
         RunAsync(async () =>
         {
+            await EnsureAppointmentOfClinicAsync(appointmentId);
             await _cancel.ExecuteAsync(appointmentId, _session.ContactId);
             return "Consulta cancelada.";
         });
@@ -175,6 +209,21 @@ public sealed class SchedulingTools
 
         if (professional is null || professional.ClinicId != _session.ClinicId)
             throw new KeyNotFoundException("Profissional não encontrado.");
+    }
+
+    // O id da consulta vem do LLM: garante que ela é desta clínica. Mesmo erro de "não encontrada"
+    // dos casos de uso, para não revelar consultas de outras clínicas.
+    private async Task EnsureAppointmentOfClinicAsync(Guid appointmentId)
+    {
+        var appointment = await _appointmentRepository.GetByIdAsync(appointmentId);
+
+        if (appointment is null)
+            return; // o caso de uso responde "Consulta não encontrada."
+
+        var professional = await _professionalRepository.GetByIdAsync(appointment.ProfessionalId);
+
+        if (professional is null || professional.ClinicId != _session.ClinicId)
+            throw new KeyNotFoundException("Consulta não encontrada.");
     }
 
     private async Task<TimeZoneInfo> GetClinicTimeZoneAsync()

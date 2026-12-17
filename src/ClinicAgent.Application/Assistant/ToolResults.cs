@@ -19,3 +19,12 @@ public sealed record PatientInfo(Guid PatientId, string Name);
 public sealed record SlotInfo(string Start, string End);
 
 public sealed record AppointmentInfo(Guid AppointmentId, string Status, string Start, string End);
+
+public sealed record MyAppointmentInfo(
+    Guid AppointmentId,
+    string Status,
+    string Start,
+    string End,
+    string PatientName,
+    string ServiceName,
+    string ProfessionalName);
