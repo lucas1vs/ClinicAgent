@@ -137,7 +137,7 @@ public class AvailabilityService
 
         busy.AddRange(appointments
             .Where(a => a.AppointmentId != ignoreAppointmentId)
-            .Select(a => new BusyPeriod(a.StartAt, a.EndAt)));
+            .Select(a => WithGap(a.StartAt, a.EndAt)));
 
         var blocks = await _scheduleBlockRepository.ListOverlappingAsync(
             professional.ProfessionalId, fromUtc, toUtc);
@@ -157,11 +157,18 @@ public class AvailabilityService
                 .Select(a => (a.StartAt, a.EndAt))
                 .ToHashSet();
 
-            busy.AddRange(googleBusy.Where(g => !ignored.Contains((g.StartUtc, g.EndUtc))));
+            busy.AddRange(googleBusy
+                .Where(g => !ignored.Contains((g.StartUtc, g.EndUtc)))
+                .Select(g => WithGap(g.StartUtc, g.EndUtc)));
         }
 
         return busy;
     }
+
+    // Consultas e eventos ocupam também o intervalo de 10 minutos antes e depois.
+    // Bloqueios de agenda não ganham intervalo: valem exatamente o período bloqueado.
+    private static BusyPeriod WithGap(DateTime startUtc, DateTime endUtc) =>
+        new(startUtc - SchedulingPolicy.AppointmentGap, endUtc + SchedulingPolicy.AppointmentGap);
 
     private static DateTime ToUtc(DateTime local, TimeZoneInfo timeZone) =>
         TimeZoneInfo.ConvertTimeToUtc(DateTime.SpecifyKind(local, DateTimeKind.Unspecified), timeZone);

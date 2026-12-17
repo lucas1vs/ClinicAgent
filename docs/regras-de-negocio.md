@@ -1,6 +1,6 @@
 # Regras de negócio do ClinicAgent (MVP)
 
-Documento de referência para o desenvolvimento. Alinhado em 05/12/2026.
+Documento de referência para o desenvolvimento. Alinhado em 05/12/2026 e atualizado em 06/12/2026 com o modelo comercial.
 Quando uma regra mudar, atualize este arquivo no mesmo PR que muda o código.
 
 ## 1. Escopo do MVP
@@ -8,6 +8,7 @@ Quando uma regra mudar, atualize este arquivo no mesmo PR que muda o código.
 - **Uma clínica, um profissional.** O modelo de dados aceita até 2 consultórios no futuro, mas o MVP trabalha com um só.
 - **Segmentos:** clínicas de estética, odontologia, massagem, consultórios médicos etc. O sistema usa os termos "serviço" e "profissional", não termos exclusivos da medicina.
 - **Canal:** WhatsApp. O Telegram pode ser usado só para testes durante o desenvolvimento.
+- **Parâmetros iniciais:** duração padrão de consulta de 60 minutos (cada serviço pode ter a sua), intervalo de 10 minutos entre consultas e domingo sem atendimento. Podem ser revistos em versões futuras.
 - **Papel da IA:** interpretar a mensagem e escolher a ação. Quem valida as regras e grava no banco é o código, nunca a IA.
 
 ## 2. Serviços
@@ -19,7 +20,8 @@ Quando uma regra mudar, atualize este arquivo no mesmo PR que muda o código.
 
 - O **expediente fixo** do profissional fica cadastrado no sistema, por dia da semana, com intervalos. Ex.: seg a sex, 8h às 18h, almoço das 12h às 13h.
 - O **Google Agenda** do profissional é a fonte da verdade para o que já está ocupado.
-- **Horário livre** = expediente fixo, menos eventos existentes no Google Agenda, menos reservas e consultas ativas no sistema.
+- **Horário livre** = expediente fixo, menos eventos existentes no Google Agenda, menos reservas e consultas ativas no sistema, respeitando o **intervalo de 10 minutos** depois de cada consulta.
+- Cada clínica conecta a **própria conta Google** ("Conectar Google Agenda"), sem custo para a clínica. O profissional gerencia horários e bloqueios pela agenda dele.
 - Se a clínica bloquear um horário direto no Google Agenda, a IA deixa de oferecer esse horário.
 - Toda consulta marcada vira um evento no Google Agenda, e o cancelamento remove o evento.
 - Datas são gravadas em UTC e mostradas ao paciente no fuso da clínica (America/Sao_Paulo).
@@ -52,6 +54,7 @@ Para quando o profissional tiver um imprevisto e não puder atender.
 - A clínica pode **bloquear um dia inteiro** (ou um período do dia).
 - Todas as consultas ativas do período são canceladas e o evento correspondente é removido do Google Agenda.
 - Cada paciente afetado recebe uma mensagem no WhatsApp avisando do cancelamento e oferecendo novos horários.
+- A mensagem fala só em "alteração na disponibilidade" e **nunca revela o motivo** (médico ou pessoal) do bloqueio.
 - Essas remarcações **não contam** no limite de 2 por dia do paciente.
 - Enquanto o bloqueio existir, a IA não oferece horários nesse período.
 
@@ -103,3 +106,19 @@ Enquanto a conversa estiver com um humano, a IA não responde naquela conversa.
   > Para agendar, vou precisar do seu nome, CPF e e-mail. Esses dados são usados só para identificar você e organizar seus atendimentos na {nome da clínica}, e ficam guardados com segurança. Você pode pedir a qualquer momento para ver, corrigir ou apagar seus dados. Podemos continuar?
 - O CPF não aparece em logs nem nas mensagens enviadas à IA.
 - Pedido de exclusão de dados: a IA registra e passa para a clínica, que conclui manualmente.
+
+## 13. Operação por clínica
+
+Regras do modelo comercial que o sistema precisa respeitar. Preços e valores ficam fora deste repositório.
+
+- **Instalação isolada:** cada clínica tem a própria instância e o próprio banco de dados. Nenhum dado é compartilhado entre clínicas.
+- **Conversa:** um atendimento iniciado pelo paciente, com todas as mensagens necessárias para concluir aquele pedido. Mensagens do mesmo atendimento não contam como novas conversas. O sistema conta as conversas do mês para a franquia.
+- **Franquia:** passar da franquia mensal **nunca bloqueia** o atendimento. O excedente é cobrado no mês seguinte.
+- **Relatório mensal:** número de conversas, agendamentos, cancelamentos e remarcações do mês.
+- **Suspensão do agente:** feita por clínica, sem afetar as demais, nestes casos:
+  - Falha grave: identificar a clínica, suspender o agente, avisar a clínica e o responsável, orientar o atendimento pela secretaria, corrigir, validar e reativar. Erros transitórios **não** suspendem o agente automaticamente.
+  - Inadimplência: 5 dias de tolerância após o vencimento, com lembretes de pagamento e o serviço funcionando. Depois disso, o agente pode ser suspenso, com aviso à clínica, e volta após a confirmação do pagamento.
+- **Enquanto o agente estiver suspenso**, ele não responde aos pacientes; o canal alternativo é a secretaria da clínica.
+- **Disponibilidade:** o agente funciona 24 horas, com monitoramento automático contínuo. O suporte humano é só em horário comercial, e não há SLA de 24 horas.
+- **WhatsApp:** cada clínica usa a própria conta empresarial da Meta, e os custos de mensagem são pagos por ela.
+- **Cancelamento do serviço:** o agente fica ativo até o fim do período pago, e depois a instância da clínica é desativada. Exportação, retenção e exclusão dos dados dos pacientes ainda precisam ser definidas antes da operação comercial.
