@@ -250,6 +250,7 @@ public class SchedulingToolsTests
 
         var result = await CreateTools(ctx).ListarMinhasConsultasAsync();
 
+        Assert.True(result.Success);
         Assert.Empty(result.Data!);
     }
 
@@ -266,6 +267,32 @@ public class SchedulingToolsTests
 
         Assert.True(result.Success);
         Assert.Empty(result.Data!);
+    }
+
+    [Fact]
+    public async Task ListarMinhasConsultas_ShouldOnlyReturnAppointmentsOfSessionClinic()
+    {
+        await using var ctx = await CreateAsync();
+        var sameClinic = await ctx.BookAndConfirmAsync(Local(Tuesday, 9));
+
+        // Mesmo paciente com uma consulta em outra clínica, gravada direto no banco.
+        var otherClinic = new Clinic("Outra Clínica", "+5511111111111", "Rua B, 200");
+        var otherProfessional = new Professional(otherClinic.ClinicId, "Bia", "Lima", "Fisioterapia", "bia@outra.com");
+        var otherService = new Service(otherClinic.ClinicId, "Fisioterapia", 60, 120m);
+        var otherAppointment = new Appointment(
+            ctx.Patient.PatientId, ctx.Contact.ContactId, otherProfessional.ProfessionalId, otherService.ServiceId,
+            Local(Tuesday, 10), Local(Tuesday, 11), ctx.Time.GetUtcNow().UtcDateTime);
+        otherAppointment.Confirm();
+        ctx.Context.AddRange(otherClinic, otherProfessional, otherService, otherAppointment);
+        await ctx.Context.SaveChangesAsync();
+
+        var fromSessionClinic = await CreateTools(ctx).ListarMinhasConsultasAsync();
+        var fromOtherClinic = await CreateTools(ctx, clinicId: otherClinic.ClinicId).ListarMinhasConsultasAsync();
+
+        Assert.True(fromSessionClinic.Success);
+        Assert.Equal(sameClinic.AppointmentId, Assert.Single(fromSessionClinic.Data!).AppointmentId);
+        Assert.True(fromOtherClinic.Success);
+        Assert.Equal(otherAppointment.AppointmentId, Assert.Single(fromOtherClinic.Data!).AppointmentId);
     }
 
     [Fact]

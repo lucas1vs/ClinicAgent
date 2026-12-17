@@ -62,12 +62,13 @@ public class AppointmentRepository : IAppointmentRepository
             .ToListAsync();
 
     public async Task<IReadOnlyList<Appointment>> ListUpcomingByPatientsAsync(
-        IReadOnlyCollection<Guid> patientIds, DateTime nowUtc) =>
+        Guid clinicId, IReadOnlyCollection<Guid> patientIds, DateTime nowUtc) =>
         await _context.Appointments
             .Include(a => a.Patient)
             .Include(a => a.Service)
             .Include(a => a.Professional)
-            .Where(a => patientIds.Contains(a.PatientId) &&
+            .Where(a => a.Professional.ClinicId == clinicId &&
+                        patientIds.Contains(a.PatientId) &&
                         a.StartAt > nowUtc &&
                         (a.Status == AppointmentStatus.Confirmed ||
                          (a.Status == AppointmentStatus.Pending && a.HoldExpiresAt > nowUtc)))

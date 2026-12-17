@@ -98,11 +98,11 @@ public sealed class SchedulingTools
             var patients = await _authorizationRepository.ListAuthorizedPatientsAsync(_session.ContactId);
             var nowUtc = _timeProvider.GetUtcNow().UtcDateTime;
 
+            // O filtro de clínica e de pacientes autorizados é feito no banco.
             var appointments = await _appointmentRepository.ListUpcomingByPatientsAsync(
-                patients.Select(p => p.PatientId).ToList(), nowUtc);
+                _session.ClinicId, patients.Select(p => p.PatientId).ToList(), nowUtc);
 
             return (IReadOnlyList<MyAppointmentInfo>)appointments
-                .Where(a => a.Professional.ClinicId == _session.ClinicId)
                 .Select(a => new MyAppointmentInfo(
                     a.AppointmentId,
                     a.Status.ToString(),
