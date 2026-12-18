@@ -1,4 +1,5 @@
 using ClinicAgent.Application.Abstractions.Services;
+using ClinicAgent.Application.Assistant;
 using FluentValidation;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Mvc;
@@ -27,6 +28,7 @@ public sealed class ExceptionHandler : IExceptionHandler
             KeyNotFoundException => (StatusCodes.Status404NotFound, exception.Message),
             InvalidOperationException => (StatusCodes.Status409Conflict, exception.Message),
             EmailDeliveryException => (StatusCodes.Status503ServiceUnavailable, exception.Message),
+            AssistantUnavailableException => (StatusCodes.Status503ServiceUnavailable, exception.Message),
             CalendarUnavailableException => (StatusCodes.Status503ServiceUnavailable,
                 "A agenda está indisponível no momento. Tente novamente em instantes."),
             _ => (StatusCodes.Status500InternalServerError, "Erro inesperado.")

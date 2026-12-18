@@ -19,6 +19,10 @@ public class Appointment
 
     public DateTime CreatedAt { get; private set; }
 
+    // Chave de idempotência da operação que criou a consulta (ex.: pedido do assistente). Única quando existe:
+    // a mesma operação não cria duas consultas, e dá para verificar depois se ela foi concluída.
+    public string? IdempotencyKey { get; private set; }
+
     // Até quando o horário fica reservado aguardando a confirmação do paciente.
     public DateTime HoldExpiresAt { get; private set; }
 
@@ -95,6 +99,19 @@ public class Appointment
         Status = AppointmentStatus.Pending;
         CreatedAt = createdAtUtc ?? DateTime.UtcNow;
         HoldExpiresAt = CreatedAt.Add(HoldDuration);
+    }
+
+    public const int IdempotencyKeyLength = 64;
+
+    public void SetIdempotencyKey(string idempotencyKey)
+    {
+        if (idempotencyKey is not { Length: IdempotencyKeyLength })
+            throw new ArgumentException($"A chave de idempotência deve ter {IdempotencyKeyLength} caracteres.");
+
+        if (IdempotencyKey is not null)
+            throw new InvalidOperationException("A consulta já tem chave de idempotência.");
+
+        IdempotencyKey = idempotencyKey;
     }
 
     public void Confirm()

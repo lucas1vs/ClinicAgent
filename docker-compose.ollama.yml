@@ -8,6 +8,9 @@ services:
       Ai__Enabled: "true"
       Ai__Endpoint: ${AI_ENDPOINT:-http://host.docker.internal:11434}
       Ai__Model: ${AI_MODEL:-}
+      # Clínica atendida e telefone do contato da rota de demonstração (/api/dev/chat).
+      Assistant__ClinicId: ${ASSISTANT_CLINIC_ID:-00000000-0000-0000-0000-000000000000}
+      Assistant__DemoContactPhone: ${ASSISTANT_DEMO_PHONE:-}
     extra_hosts:
       # No Docker Desktop (Windows/Mac) host.docker.internal já existe; isto cobre o Docker no Linux.
       - "host.docker.internal:host-gateway"

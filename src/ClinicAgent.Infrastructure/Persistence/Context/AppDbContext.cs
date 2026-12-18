@@ -21,6 +21,9 @@ public class AppDbContext : DbContext
     public DbSet<ScheduleBlock> ScheduleBlocks { get; set; }
     public DbSet<EmailVerification> EmailVerifications { get; set; }
     public DbSet<GoogleCalendarConnection> GoogleCalendarConnections { get; set; }
+    public DbSet<Conversation> Conversations { get; set; }
+    public DbSet<ConversationMessage> ConversationMessages { get; set; }
+    public DbSet<ToolExecution> ToolExecutions { get; set; }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

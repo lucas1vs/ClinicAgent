@@ -1,3 +1,4 @@
+using ClinicAgent.Application.Assistant;
 using ClinicAgent.Application.UseCases.Jobs;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -6,7 +7,8 @@ using Microsoft.Extensions.Logging;
 namespace ClinicAgent.Infrastructure.BackgroundJobs;
 
 // Roda as rotinas automáticas a cada intervalo (padrão: 1 minuto):
-// expira reservas, envia lembretes, sinaliza quem não respondeu e acerta o Google Agenda.
+// expira reservas, envia lembretes, sinaliza quem não respondeu, acerta o Google Agenda e apaga
+// históricos de conversa vencidos (Assistant:HistoryRetentionDays).
 public sealed class ScheduledJobsWorker : BackgroundService
 {
     private readonly IServiceScopeFactory _scopeFactory;
@@ -58,6 +60,13 @@ public sealed class ScheduledJobsWorker : BackgroundService
             var count = await sp.GetRequiredService<SyncCalendarEventsUseCase>().ExecuteAsync(cancellationToken);
             if (count > 0)
                 _logger.LogInformation("{Count} evento(s) acertado(s) no Google Agenda.", count);
+        });
+
+        await RunAsync("retenção do histórico de conversas", cancellationToken, async sp =>
+        {
+            var count = await sp.GetRequiredService<PurgeConversationHistoryUseCase>().ExecuteAsync();
+            if (count > 0)
+                _logger.LogInformation("{Count} conversa(s) apagada(s) pela retenção.", count);
         });
     }
 

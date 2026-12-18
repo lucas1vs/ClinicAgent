@@ -21,11 +21,12 @@ public sealed class SchedulingTestContext : IAsyncDisposable
     public static readonly DateOnly Tuesday = Monday.AddDays(1);
 
     private readonly SqliteTestDatabase _database;
+    private readonly AppDbContext? _contextOverride;
 
-    public AppDbContext Context => _database.Context;
+    public AppDbContext Context => _contextOverride ?? _database.Context;
     public FakeTimeProvider Time { get; }
-    public FakeCalendarService Calendar { get; } = new();
-    public FakeNotificationService Notifications { get; } = new();
+    public FakeCalendarService Calendar { get; private init; } = new();
+    public FakeNotificationService Notifications { get; private init; } = new();
 
     public Clinic Clinic { get; private set; } = null!;
     public Professional Professional { get; private set; } = null!;
@@ -38,6 +39,23 @@ public sealed class SchedulingTestContext : IAsyncDisposable
         _database = database;
         Time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 7, 12, 0, 0, TimeSpan.Zero));
     }
+
+    private SchedulingTestContext(SchedulingTestContext source, AppDbContext context)
+    {
+        _database = source._database;
+        _contextOverride = context;
+        Time = source.Time;
+        Calendar = source.Calendar;
+        Notifications = source.Notifications;
+        Clinic = source.Clinic;
+        Professional = source.Professional;
+        Service = source.Service;
+        Patient = source.Patient;
+        Contact = source.Contact;
+    }
+
+    // Mesmo cenário e relógio, com um DbContext novo no mesmo banco (uma segunda requisição).
+    public SchedulingTestContext WithNewContext() => new(this, _database.CreateContext());
 
     public static async Task<SchedulingTestContext> CreateAsync()
     {
@@ -148,13 +166,15 @@ public sealed class SchedulingTestContext : IAsyncDisposable
         return await Confirm.ExecuteAsync(appointment.AppointmentId, Contact.ContactId);
     }
 
-    public ValueTask DisposeAsync() => _database.DisposeAsync();
+    public ValueTask DisposeAsync() => _contextOverride is null ? _database.DisposeAsync() : _contextOverride.DisposeAsync();
 }
 
 public sealed class FakeCalendarService : ICalendarService
 {
     public List<BusyPeriod> Busy { get; } = [];
     public Dictionary<string, CalendarEvent> Events { get; } = [];
+
+    public int CreateCalls { get; private set; }
 
     // Simula o Google Agenda fora do ar.
     public bool Unavailable { get; set; }
@@ -178,7 +198,8 @@ public sealed class FakeCalendarService : ICalendarService
         Guid professionalId, string calendarId, CalendarEvent calendarEvent, CancellationToken cancellationToken = default)
     {
         ThrowIfUnavailable();
-        var id = Guid.NewGuid().ToString("N");
+        var id = calendarEvent.EventId ?? Guid.NewGuid().ToString("N");
+        CreateCalls++;
         Events[id] = calendarEvent;
         return Task.FromResult(id);
     }

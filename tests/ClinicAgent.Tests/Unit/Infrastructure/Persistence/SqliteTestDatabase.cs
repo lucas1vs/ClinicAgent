@@ -10,6 +10,10 @@ public sealed class SqliteTestDatabase : IAsyncDisposable
 
     public AppDbContext Context { get; }
 
+    // Outro DbContext no mesmo banco, como uma segunda requisição.
+    public AppDbContext CreateContext() =>
+        new(new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options);
+
     private SqliteTestDatabase(
         SqliteConnection connection,
         AppDbContext context)

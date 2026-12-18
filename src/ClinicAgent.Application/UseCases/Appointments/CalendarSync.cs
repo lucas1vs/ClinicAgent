@@ -8,6 +8,8 @@ namespace ClinicAgent.Application.UseCases.Appointments;
 // Mantém o Google Agenda do profissional em dia com as consultas.
 // O banco é a fonte da verdade das consultas: se o Google falhar, a operação do paciente segue
 // e a rotina automática tenta de novo (consulta confirmada sem evento, ou cancelada com evento).
+// O id do evento vem do id da consulta: se a aplicação cair depois de criar o evento e antes de gravar
+// no banco, a nova tentativa encontra o mesmo evento em vez de criar outro.
 public class CalendarSync
 {
     private readonly ICalendarService _calendarService;
@@ -39,7 +41,8 @@ public class CalendarSync
                     "Agendado pelo ClinicAgent.",
                     appointment.StartAt,
                     appointment.EndAt,
-                    patient.Email),
+                    patient.Email,
+                    CalendarEventIds.ForAppointment(appointment.AppointmentId)),
                 cancellationToken);
 
             appointment.SetGoogleEvent(professional.GoogleCalendarId, eventId);

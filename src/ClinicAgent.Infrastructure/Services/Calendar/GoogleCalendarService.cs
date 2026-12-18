@@ -93,6 +93,7 @@ public sealed class GoogleCalendarService : ICalendarService
 
         var body = new EventItem
         {
+            Id = calendarEvent.EventId,
             Summary = calendarEvent.Title,
             Description = calendarEvent.Description,
             Start = new EventTime { DateTime = FormatUtc(calendarEvent.StartUtc) },
@@ -111,11 +112,40 @@ public sealed class GoogleCalendarService : ICalendarService
         request.Content = JsonContent.Create(body, options: JsonOptions);
 
         using var response = await SendAsync(request, cancellationToken);
+
+        // Id próprio já usado: o evento foi criado numa tentativa anterior.
+        if (response.StatusCode == HttpStatusCode.Conflict && calendarEvent.EventId is not null)
+            return await RecoverExistingEventAsync(calendarId, calendarEvent.EventId, token, cancellationToken);
+
         await EnsureSuccessAsync(response, "criar o evento", cancellationToken);
 
         var created = await response.Content.ReadFromJsonAsync<EventItem>(JsonOptions, cancellationToken);
 
         return created?.Id ?? throw new InvalidOperationException("O Google Agenda não retornou o id do evento.");
+    }
+
+    // Busca o evento que já existe com o nosso id. Se ele estiver apagado (status cancelled), restaura.
+    private async Task<string> RecoverExistingEventAsync(
+        string calendarId, string eventId, GoogleAccessToken token, CancellationToken cancellationToken)
+    {
+        var url = $"calendars/{Uri.EscapeDataString(calendarId)}/events/{Uri.EscapeDataString(eventId)}";
+
+        using var getRequest = CreateRequest(HttpMethod.Get, url, token);
+        using var getResponse = await SendAsync(getRequest, cancellationToken);
+        await EnsureSuccessAsync(getResponse, "consultar o evento existente", cancellationToken);
+
+        var existing = await getResponse.Content.ReadFromJsonAsync<EventItem>(JsonOptions, cancellationToken)
+            ?? throw new CalendarUnavailableException("O Google Agenda não retornou o evento existente.");
+
+        if (existing.Status == "cancelled")
+        {
+            using var patch = CreateRequest(HttpMethod.Patch, url, token);
+            patch.Content = JsonContent.Create(new EventItem { Status = "confirmed" }, options: JsonOptions);
+            using var patchResponse = await SendAsync(patch, cancellationToken);
+            await EnsureSuccessAsync(patchResponse, "restaurar o evento", cancellationToken);
+        }
+
+        return eventId;
     }
 
     public async Task DeleteEventAsync(

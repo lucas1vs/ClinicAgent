@@ -1,0 +1,109 @@
+# Assistente de IA: como funciona
+
+Este documento descreve o agente conversacional que já está no código: como uma mensagem é tratada, o que fica gravado, como as falhas são tratadas e o que ainda não é garantido. As regras de negócio estão em [`regras-de-negocio.md`](regras-de-negocio.md).
+
+## Visão geral
+
+```text
+POST /api/dev/chat (só em Development)
+  -> AssistantSessionResolver      clínica da configuração + contato de demonstração (nunca do corpo da requisição)
+  -> HandleChatMessageUseCase      um "turno" por mensagem do paciente
+       -> PersonalDataRedactor     tira CPF, e-mail e telefone antes de gravar e antes do modelo
+       -> HandoffDetector          pedido de pessoa, urgência, reclamação, exclusão de dados: vai para a clínica sem o modelo
+       -> IChatClient              Ollama via Microsoft.Extensions.AI, com UseFunctionInvocation (loop de ferramentas)
+            -> GuardedAIFunction -> ToolExecutionGuard -> SchedulingTools -> casos de uso existentes
+       -> grava a resposta e fecha o turno
+```
+
+A IA só escolhe a ferramenta e os parâmetros. Quem valida e grava são os casos de uso. `ClinicId` e `ContactId` vêm da `AssistantSession`, montada no servidor: nada que o modelo ou o paciente escreva muda a identidade da sessão, e o histórico nunca é usado para autorizar nada.
+
+## Conversa e histórico
+
+- **Uma conversa por clínica e contato** (índice único `ClinicId + ContactId`). É uma conversa **permanente**, como um chat do WhatsApp: não existem várias conversas independentes. O cliente nunca envia um id de conversa.
+- **Mensagens** (`ConversationMessages`): id, conversa, posição (`Sequence`, única por conversa), papel (paciente ou assistente), conteúdo já sem dados pessoais, data e hora, id externo opcional (`ExternalMessageId`, único por conversa) e, nas respostas, a mensagem que elas respondem (`ReplyToMessageId`, única).
+- **Contexto do modelo**: prompt de sistema + as últimas `Assistant:MaxHistoryMessages` mensagens (padrão 20) + a mensagem nova. Turnos que falharam ou ainda estão em andamento ficam fora do histórico.
+- **Chamadas de ferramentas não são gravadas como mensagens.** O banco é a fonte da verdade das consultas: o modelo consulta de novo com `ListarMinhasConsultas` quando precisa. As operações que alteram dados ficam registradas em `ToolExecutions` (abaixo), com um resultado mínimo e sem dados do paciente.
+
+## Turnos e concorrência
+
+Cada mensagem do paciente é um turno com estado (`TurnStatus`): `Processing`, `Answered`, `Failed` ou `ForClinic`.
+
+1. A mensagem é gravada **antes** de chamar o modelo, e a conversa guarda o turno em andamento (`ProcessingMessageId`, `ProcessingStartedAt`).
+2. A conversa tem um token de concorrência (`Version`). Se duas requisições tentarem reservar a mesma conversa ao mesmo tempo, só uma passa; a outra recebe **409**.
+3. Enquanto um turno está em andamento (prazo `Assistant:TurnLeaseSeconds`, padrão 300 s), outra mensagem na mesma conversa recebe **409**.
+4. O modelo tem um tempo máximo (`Assistant:ModelTimeoutSeconds`, padrão 240 s), sempre menor que o prazo do turno. Passado o prazo, a requisição original com certeza terminou, e o que ficou pela metade pode ser verificado com segurança.
+
+## Mensagens repetidas
+
+- O mesmo `messageId` de uma mensagem já respondida devolve a mesma resposta (`duplicate: true`), sem chamar o modelo.
+- O mesmo `messageId` com **outro conteúdo** é recusado com **409**. A comparação usa um HMAC do texto original (`ContentFingerprint`), então o texto original (que pode ter CPF) não é guardado.
+- Um turno que falhou (`Failed`) pode ser tentado de novo com o mesmo `messageId`: ele é retomado, sem duplicar a mensagem (se ainda for a última da conversa).
+
+## Operações que alteram dados (idempotência)
+
+Marcar, confirmar, remarcar e cancelar passam pelo `ToolExecutionGuard`:
+
+1. Calcula a **chave de idempotência**: SHA-256 de (turno + ferramenta + argumentos normalizados). A chave vai **em cada chamada** (`AIFunctionArguments.Context`, fora do esquema que o modelo vê), sem estado compartilhado entre chamadas.
+2. Se já existe registro com essa chave, devolve o resultado gravado e **não executa de novo**.
+3. Grava o registro com status **`Started` antes** de executar (índice único na chave).
+4. Executa. Recusa da regra de negócio = `Failed` (falha confirmada, nada foi feito). Sucesso = `Succeeded`, com o resultado mínimo (id, status, início e fim da consulta).
+5. **Erro inesperado = resultado desconhecido.** As alterações pendentes na memória são descartadas, e o estado real é verificado no banco (`ToolExecutionReconciler`). A operação nunca é repetida automaticamente.
+
+**Chamadas em paralelo:** a configuração usa `AllowConcurrentInvocation = false`, e o guard também roda uma chamada de ferramenta por vez (as ferramentas usam o mesmo `DbContext`, que não é thread-safe). Assim, mesmo que alguém ligue a execução em paralelo no `FunctionInvokingChatClient`, duas operações da mesma resposta não se misturam.
+
+Verificação do estado real:
+
+| Operação | Feito (`Succeeded`) | Não feito (`NotExecuted`) |
+|----------|---------------------|---------------------------|
+| Marcar / Remarcar | existe consulta com a mesma chave (`Appointment.IdempotencyKey`, índice único) | não existe |
+| Confirmar | consulta `Confirmed` | `Pending` ou `Expired` |
+| Cancelar | consulta `Cancelled` | `Pending` ou `Confirmed` |
+
+Qualquer outro caso fica **`Unknown`**: a conversa vai para a clínica com o motivo "Operação com resultado desconhecido", e o paciente recebe uma mensagem dizendo que nada será repetido automaticamente.
+
+Se a aplicação cair no meio do turno, o registro fica em `Started`. Quando o prazo do turno passa, a próxima mensagem da conversa verifica esses registros antes de qualquer outra coisa.
+
+**Modelo falhou depois de uma operação concluída:** não há erro 503. O código monta a resposta com textos fixos, usando **só o resultado gravado** em `ToolExecutions` (por exemplo: "Reservei o horário de 08/12/2026 às 09:00..."). Sem operação concluída, a resposta é 503, e o turno fica `Failed`.
+
+### Google Agenda
+
+O SQL Server é a fonte da verdade das consultas. O Google Agenda é sincronizado a partir dele (`CalendarSync`), e uma transação do banco não protege a chamada ao Google:
+
+- O evento é criado com um **id derivado do id da consulta** (`CalendarEventIds.ForAppointment`). Se a aplicação cair depois de criar o evento e antes de gravar no banco, a nova tentativa recebe "já existe" (409) do Google: o serviço busca o evento existente (e o restaura, se estiver apagado) em vez de criar outro.
+- Apagar um evento que já não existe (404/410) conta como sucesso.
+- Uma consulta confirmada sem evento é recriada pela rotina automática que já existia.
+
+## Atendimento humano
+
+- **Pela IA:** a ferramenta `EncaminharParaClinica` passa a conversa para a clínica (`Human`). A partir daí, **o código recusa qualquer outra ferramenta** naquela resposta, e o paciente recebe um texto fixo de encaminhamento (o texto do modelo é descartado).
+- **Pela regra no código** (`HandoffDetector`, sem chamar o modelo): pedido para falar com uma pessoa, possível urgência (com orientação de ligar 192 ou procurar um pronto-socorro), reclamação ou pedido de exclusão de dados.
+- **Com a conversa em `Human`:** a mensagem do paciente é gravada para a equipe (`ForClinic`). O modelo e as ferramentas não rodam.
+- **Registro:** motivo (`HandoffReason`), data e hora (`HandedOffAt`), quem devolveu (`ReturnedBy`) e quando (`ReturnedAt`).
+- **Rotas de demonstração:** `GET /api/dev/conversations/human` lista as conversas esperando a clínica; `POST /api/dev/conversations/{id}/return-to-assistant` com `{ "returnedBy": "Nome" }` devolve a conversa para a IA.
+
+## Dados pessoais (LGPD)
+
+- O assistente **não pede** CPF, nome, e-mail nem outros dados pessoais nesta etapa (regra no prompt; o canal não faz cadastro).
+- Mesmo assim, o paciente pode mandar dados por conta própria. **CPF, e-mail e telefone são trocados por marcadores** antes de gravar e antes de mandar ao modelo (`PersonalDataRedactor`). A resposta do modelo passa pelo mesmo filtro.
+- **Retenção:** conversas sem mensagens há mais de `Assistant:HistoryRetentionDays` dias (padrão 180; 0 desliga) são apagadas pela rotina automática, com as mensagens e o registro de operações. Vale para **qualquer status, inclusive conversas com a clínica**: como a clínica não é notificada, uma conversa esquecida não pode guardar dados para sempre. Cada mensagem do paciente (também as que ficam para a clínica) conta como atividade. Uma conversa com turno em andamento (`ProcessingMessageId` preenchido) nunca é apagada, por mais antigo que seja o turno: ele é verificado e fechado na próxima mensagem da conversa.
+- **Exclusão a pedido:** o pedido vai para a clínica (`HandoffDetector`), que apaga com `DELETE /api/dev/conversations/{id}`. As consultas não são apagadas, porque são registros da clínica.
+- **Exclusão atômica:** a exclusão (a pedido ou pela retenção) apaga operações, mensagens e conversa numa única transação. Se uma etapa falhar, nada é apagado.
+
+## Segurança do endpoint
+
+A API ainda **não tem autenticação**. Por isso não existe rota pública de chat:
+
+- Todas as rotas `/api/dev/...` do assistente respondem 404 fora de `Development`.
+- O contato é sempre o telefone de demonstração da configuração (`Assistant:DemoContactPhone`). O corpo só tem `message` e `messageId`; qualquer campo extra (contato, clínica, conversa) é ignorado.
+- Com a IA desligada (`Ai:Enabled=false`, o padrão), a rota de chat responde 503.
+
+## Limitações conhecidas
+
+- **Sem notificação à clínica** quando a conversa é encaminhada: a equipe só vê pela rota de demonstração.
+- **"Quem devolveu" é um texto informado na requisição**, sem login, então não é uma identidade verificada.
+- **O filtro de dados pessoais é por padrões** (CPF, e-mail, telefone). Nomes, endereços e relatos de saúde em texto livre continuam passando e ficam no histórico até a retenção ou a exclusão. Onze dígitos seguidos são tratados como CPF, mesmo quando são um celular.
+- **Não dá para garantir por código que o modelo nunca escreva uma orientação de saúde** no texto. O prompt proíbe, e os casos óbvios vão para a clínica antes do modelo, mas a resposta do modelo não é auditada.
+- **O detector de encaminhamento é uma lista simples de expressões**: pega os casos óbvios, não entende contexto.
+- **Evento órfão no Google Agenda:** se a aplicação cair depois de criar o evento e a confirmação nunca for repetida (a reserva expira), o evento fica na agenda e precisa ser apagado à mão.
+- **Conversa permanente:** o modelo só vê as últimas mensagens, e uma conversa antiga continua na mesma linha até a retenção apagá-la.
+- O consentimento formal da seção 12 das regras (aviso antes de pedir dados) ainda não foi implementado, porque o assistente não coleta dados nesta etapa. Ele entra junto com o cadastro pelo canal.

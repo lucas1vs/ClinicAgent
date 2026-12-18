@@ -1,3 +1,4 @@
+using Microsoft.Extensions.AI;
 using System.ComponentModel;
 using System.Globalization;
 using ClinicAgent.Application.Abstractions.Persistence;
@@ -141,14 +142,16 @@ public sealed class SchedulingTools
         [Description("Id do paciente (de ListarPacientes).")] Guid patientId,
         [Description("Id do profissional.")] Guid professionalId,
         [Description("Id do serviço.")] Guid serviceId,
-        [Description("Início no horário local da clínica, no formato yyyy-MM-ddTHH:mm.")] DateTime inicio) =>
+        [Description("Início no horário local da clínica, no formato yyyy-MM-ddTHH:mm.")] DateTime inicio,
+        AIFunctionArguments? arguments = null) =>
         RunAsync(async () =>
         {
             await EnsureProfessionalOfClinicAsync(professionalId);
             var timeZone = await GetClinicTimeZoneAsync();
 
             var appointment = await _book.ExecuteAsync(new BookAppointmentCommand(
-                patientId, _session.ContactId, professionalId, serviceId, ToUtc(inicio, timeZone)));
+                patientId, _session.ContactId, professionalId, serviceId, ToUtc(inicio, timeZone),
+                ToolExecutionGuard.ReadIdempotencyKey(arguments)));
 
             return ToInfo(appointment, timeZone);
         });
@@ -167,12 +170,14 @@ public sealed class SchedulingTools
     [Description("Remarca uma consulta para outro horário e devolve a nova consulta.")]
     public Task<ToolResult<AppointmentInfo>> RemarcarConsultaAsync(
         [Description("Id da consulta atual.")] Guid appointmentId,
-        [Description("Novo início no horário local da clínica, no formato yyyy-MM-ddTHH:mm.")] DateTime novoInicio) =>
+        [Description("Novo início no horário local da clínica, no formato yyyy-MM-ddTHH:mm.")] DateTime novoInicio,
+        AIFunctionArguments? arguments = null) =>
         RunAsync(async () =>
         {
             var timeZone = await GetClinicTimeZoneAsync();
             await EnsureAppointmentOfClinicAsync(appointmentId);
-            var appointment = await _reschedule.ExecuteAsync(appointmentId, _session.ContactId, ToUtc(novoInicio, timeZone));
+            var appointment = await _reschedule.ExecuteAsync(appointmentId, _session.ContactId, ToUtc(novoInicio, timeZone),
+                ToolExecutionGuard.ReadIdempotencyKey(arguments));
             return ToInfo(appointment, timeZone);
         });
 
@@ -237,11 +242,11 @@ public sealed class SchedulingTools
     private static DateTime ToUtc(DateTime local, TimeZoneInfo timeZone) =>
         TimeZoneInfo.ConvertTimeToUtc(DateTime.SpecifyKind(local, DateTimeKind.Unspecified), timeZone);
 
-    private static string FormatLocal(DateTime utc, TimeZoneInfo timeZone) =>
+    internal static string FormatLocal(DateTime utc, TimeZoneInfo timeZone) =>
         TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(utc, DateTimeKind.Utc), timeZone)
             .ToString(DateTimeFormat, CultureInfo.InvariantCulture);
 
-    private static AppointmentInfo ToInfo(Appointment appointment, TimeZoneInfo timeZone) =>
+    internal static AppointmentInfo ToInfo(Appointment appointment, TimeZoneInfo timeZone) =>
         new(appointment.AppointmentId,
             appointment.Status.ToString(),
             FormatLocal(appointment.StartAt, timeZone),

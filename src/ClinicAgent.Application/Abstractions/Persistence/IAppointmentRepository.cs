@@ -6,6 +6,8 @@ public interface IAppointmentRepository
 {
     Task<Appointment?> GetByIdAsync(Guid appointmentId);
 
+    Task<Appointment?> GetByIdempotencyKeyAsync(string idempotencyKey);
+
     // Consultas que ocupam o horário: confirmadas ou pendentes com reserva ainda válida.
     Task<IReadOnlyList<Appointment>> ListOccupyingAsync(
         Guid professionalId,

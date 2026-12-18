@@ -18,6 +18,9 @@ public class AppointmentRepository : IAppointmentRepository
     public async Task<Appointment?> GetByIdAsync(Guid appointmentId) =>
         await _context.Appointments.FirstOrDefaultAsync(a => a.AppointmentId == appointmentId);
 
+    public async Task<Appointment?> GetByIdempotencyKeyAsync(string idempotencyKey) =>
+        await _context.Appointments.FirstOrDefaultAsync(a => a.IdempotencyKey == idempotencyKey);
+
     public async Task<IReadOnlyList<Appointment>> ListExpiredHoldsAsync(DateTime nowUtc) =>
         await _context.Appointments
             .Where(a => a.Status == AppointmentStatus.Pending && a.HoldExpiresAt <= nowUtc)

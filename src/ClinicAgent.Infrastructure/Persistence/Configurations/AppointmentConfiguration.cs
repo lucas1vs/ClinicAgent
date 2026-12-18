@@ -83,6 +83,14 @@ public class AppointmentConfiguration : IEntityTypeConfiguration<Appointment>
             .HasForeignKey<Appointment>(a => a.RescheduledFromAppointmentId)
             .OnDelete(DeleteBehavior.Restrict);
 
+        // A mesma operação (chave de idempotência) não cria duas consultas.
+        builder.Property(a => a.IdempotencyKey)
+            .HasMaxLength(Appointment.IdempotencyKeyLength);
+
+        builder.HasIndex(a => a.IdempotencyKey)
+            .IsUnique()
+            .HasFilter("[IdempotencyKey] IS NOT NULL");
+
         // Índice para evitar consultas com o mesmo horário inicial
         // para o mesmo profissional, considerando Pending e Confirmed.
         builder.HasIndex(a => new { a.ProfessionalId, a.StartAt })
