@@ -57,6 +57,9 @@ public static class DependencyInjection
 
         // Assistente (ferramentas que o LLM chama)
         services.AddScoped<SchedulingToolsFactory>();
+        services.AddScoped<AssistantSessionResolver>();
+        // HandleChatMessageUseCase depende do IChatClient e só é registrado com a IA ligada (Infrastructure, AddAi).
+        services.AddScoped<ReturnConversationToAssistantUseCase>();
 
         // Rotinas automáticas
         services.AddScoped<ExpireHoldsUseCase>();

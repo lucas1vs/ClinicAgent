@@ -1,5 +1,6 @@
 using ClinicAgent.Application.Abstractions.Persistence;
 using ClinicAgent.Application.Abstractions.Services;
+using ClinicAgent.Application.Assistant;
 using ClinicAgent.Infrastructure.BackgroundJobs;
 using ClinicAgent.Infrastructure.Persistence.Context;
 using ClinicAgent.Infrastructure.Persistence.Repositories;
@@ -37,6 +38,7 @@ public static class DependencyInjection
         services.AddScoped<IContactRepository, ContactRepository>();
         services.AddScoped<IEmailVerificationRepository, EmailVerificationRepository>();
         services.AddScoped<IGoogleCalendarConnectionRepository, GoogleCalendarConnectionRepository>();
+        services.AddScoped<IConversationRepository, ConversationRepository>();
 
         // Segurança: as chaves vêm de user-secrets ou variáveis de ambiente, nunca do repositório.
         // São lidas só quando um serviço é usado, para a API subir mesmo sem elas configuradas.
@@ -90,6 +92,10 @@ public static class DependencyInjection
         // IA (Ollama) só com Ai:Enabled = true; aí a configuração inválida impede a API de subir.
         AddAi(services, configuration);
 
+        // Assistente: clínica atendida, telefone de demonstração e limites da conversa.
+        services.AddSingleton(configuration.GetSection(AssistantOptions.SectionName).Get<AssistantOptions>()
+            ?? new AssistantOptions());
+
         // Notifications (WhatsApp entra por último)
         services.AddScoped<IPatientNotificationService, LoggingPatientNotificationService>();
 
@@ -130,6 +136,9 @@ public static class DependencyInjection
                 client.IncludeDetailedErrors = false;
                 client.AllowConcurrentInvocation = false;
             });
+
+        // O agente só existe com a IA ligada: assim a API sobe (e valida a injeção) sem IChatClient.
+        services.AddScoped<HandleChatMessageUseCase>();
     }
 
     private static string RequireSetting(IConfiguration configuration, string key) =>
