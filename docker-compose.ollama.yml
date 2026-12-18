@@ -1,0 +1,13 @@
+# Opcional: liga a IA da API do container usando o Ollama instalado no seu computador.
+# O docker-compose.yml principal continua funcionando sem Ollama; este arquivo só é usado se você pedir:
+#   docker compose -f docker-compose.yml -f docker-compose.ollama.yml up -d --build
+# Precisa de AI_MODEL no .env (ou no ambiente) com um modelo do "ollama list"; sem ele a API não sobe.
+services:
+  api:
+    environment:
+      Ai__Enabled: "true"
+      Ai__Endpoint: ${AI_ENDPOINT:-http://host.docker.internal:11434}
+      Ai__Model: ${AI_MODEL:-}
+    extra_hosts:
+      # No Docker Desktop (Windows/Mac) host.docker.internal já existe; isto cobre o Docker no Linux.
+      - "host.docker.internal:host-gateway"
