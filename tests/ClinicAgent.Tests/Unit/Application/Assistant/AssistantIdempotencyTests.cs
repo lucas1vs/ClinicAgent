@@ -64,6 +64,97 @@ public class AssistantIdempotencyTests
         Assert.Equal(results[0], results[1]);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)] // mesmo com o FunctionInvokingChatClient liberado para chamadas em paralelo
+    public async Task TwoChangingOperationsInOneResponse_ShouldEachUseItsOwnKey(bool concurrentTools)
+    {
+        await using var ctx = await AssistantTestContext.CreateAsync();
+        ctx.Model
+            .CallTools(("MarcarConsulta", ctx.BookArguments(9)), ("MarcarConsulta", ctx.BookArguments(14)))
+            .Reply("Reservei os dois horários.");
+
+        await ctx.CreateUseCase(concurrentTools: concurrentTools).ExecuteAsync(ctx.Session, "Marca terça às 9h e às 14h");
+
+        var executions = await ctx.ExecutionsAsync();
+        var appointments = await ctx.AppointmentsAsync();
+        Assert.Equal(2, executions.Count);
+        Assert.Equal(2, appointments.Count);
+        Assert.All(executions, e => Assert.Equal(ToolExecutionStatus.Succeeded, e.Status));
+        Assert.NotEqual(executions[0].IdempotencyKey, executions[1].IdempotencyKey);
+
+        // Cada consulta guarda a chave da própria chamada (o resultado gravado aponta para ela).
+        foreach (var appointment in appointments)
+        {
+            var execution = Assert.Single(executions, e => e.ResultJson!.Contains(appointment.AppointmentId.ToString()));
+            Assert.Equal(execution.IdempotencyKey, appointment.IdempotencyKey);
+        }
+    }
+
+    [Fact]
+    public async Task Guard_ShouldRunOneCallAtATime_AndGiveEachCallItsOwnKey()
+    {
+        await using var ctx = await AssistantTestContext.CreateAsync();
+        ctx.Model.Reply("Olá!");
+        await ctx.SendAsync("Oi");
+        var conversation = await ctx.ConversationAsync();
+        var turn = (await ctx.MessagesAsync())[0];
+
+        var running = 0;
+        var maxRunning = 0;
+        var keysSeen = new System.Collections.Concurrent.ConcurrentBag<string?>();
+
+        // Ferramenta lenta: se duas chamadas entrassem juntas, se sobreporiam durante o Delay.
+        var slow = Microsoft.Extensions.AI.AIFunctionFactory.Create(
+            async (Microsoft.Extensions.AI.AIFunctionArguments arguments) =>
+            {
+                var now = Interlocked.Increment(ref running);
+                maxRunning = Math.Max(maxRunning, now);
+                keysSeen.Add(ToolExecutionGuard.ReadIdempotencyKey(arguments));
+                await Task.Delay(50);
+                Interlocked.Decrement(ref running);
+                return ToolResult<string>.Ok("feito");
+            },
+            name: "CancelarConsulta");
+
+        var repository = new ConversationRepository(ctx.Scheduling.Context);
+        var guard = new ToolExecutionGuard(
+            conversation, turn.MessageId, repository, repository,
+            new ToolExecutionReconciler(new AppointmentRepository(ctx.Scheduling.Context), new ClinicRepository(ctx.Scheduling.Context), ctx.Scheduling.Time),
+            ctx.Scheduling.Time);
+
+        Microsoft.Extensions.AI.AIFunctionArguments Args(Guid id) => new() { ["appointmentId"] = id.ToString() };
+
+        await Task.WhenAll(
+            guard.InvokeAsync(slow, Args(Guid.NewGuid()), CancellationToken.None),
+            guard.InvokeAsync(slow, Args(Guid.NewGuid()), CancellationToken.None));
+
+        Assert.Equal(1, maxRunning);
+        var executions = await ctx.ExecutionsAsync();
+        Assert.Equal(2, executions.Count);
+        Assert.Equal(executions.Select(e => e.IdempotencyKey).Order(), keysSeen.Order());
+    }
+
+    [Fact]
+    public async Task IdempotencyKey_ShouldTravelPerCall_NotAsSharedStateOrModelParameter()
+    {
+        // SchedulingTools não tem propriedade que possa ser alterada entre chamadas.
+        Assert.DoesNotContain(typeof(SchedulingTools).GetProperties(), p => p.CanWrite);
+
+        // O parâmetro que recebe a chave não aparece para o modelo.
+        await using var ctx = await AssistantTestContext.CreateAsync();
+        ctx.Model.Reply("Olá!");
+        await ctx.SendAsync("Oi");
+
+        var tools = ctx.Model.Calls[0].Options!.Tools!.OfType<Microsoft.Extensions.AI.AIFunction>().ToList();
+        foreach (var name in new[] { "MarcarConsulta", "RemarcarConsulta" })
+        {
+            var schema = tools.Single(t => t.Name == name).JsonSchema.GetRawText();
+            Assert.DoesNotContain("arguments", schema);
+            Assert.DoesNotContain("idempotency", schema, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
     [Fact]
     public async Task RecordFailsAfterOperation_ShouldVerifyRealStateImmediately()
     {

@@ -46,13 +46,14 @@ public sealed class AssistantTestContext : IAsyncDisposable
     public HandleChatMessageUseCase CreateUseCase(
         SchedulingTestContext? scheduling = null,
         Func<IConversationRepository, IConversationRepository>? decorateConversations = null,
-        Func<IToolExecutionRepository, IToolExecutionRepository>? decorateExecutions = null)
+        Func<IToolExecutionRepository, IToolExecutionRepository>? decorateExecutions = null,
+        bool concurrentTools = false)
     {
         var s = scheduling ?? Scheduling;
         var repository = new ConversationRepository(s.Context);
 
         return new HandleChatMessageUseCase(
-            new FunctionInvokingChatClient(Model),
+            new FunctionInvokingChatClient(Model) { AllowConcurrentInvocation = concurrentTools },
             decorateConversations?.Invoke(repository) ?? repository,
             decorateExecutions?.Invoke(repository) ?? repository,
             new ClinicRepository(s.Context),

@@ -98,6 +98,7 @@ public class Conversation
     {
         ProcessingMessageId = patientMessageId;
         ProcessingStartedAt = nowUtc;
+        LastMessageAt = nowUtc;
         Version = Guid.NewGuid();
     }
 

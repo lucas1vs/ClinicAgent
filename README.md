@@ -26,7 +26,7 @@ Essa separação é proposital: a IA entende a linguagem, e as regras ficam em c
 | Google Agenda por profissional (OAuth): horários ocupados, evento ao confirmar, ajuste ao remarcar e cancelar | | |
 | Rotinas automáticas: expiração de reservas, lembretes e sincronização com o Google | | |
 | Histórico de conversas no SQL Server, com operações idempotentes e passagem para atendimento humano | | |
-| Docker Compose (API + SQL Server; Ollama opcional) e 345 testes automatizados (1 depende do Ollama e fica desligado por padrão) | | |
+| Docker Compose (API + SQL Server; Ollama opcional) e 352 testes automatizados (1 depende do Ollama e fica desligado por padrão) | | |
 
 ## Destaques técnicos
 
@@ -257,7 +257,7 @@ O agente fica **desligado por padrão** e o Docker principal funciona sem Ollama
 
 Outras rotas de demonstração: `GET /api/dev/conversations/human` (conversas esperando a clínica), `POST /api/dev/conversations/{id}/return-to-assistant` com `{"returnedBy":"Nome"}` e `DELETE /api/dev/conversations/{id}` (exclusão do histórico).
 
-Configuração (`Assistant`): `MaxHistoryMessages` (20), `MaxPatientMessageLength` (1000), `ModelTimeoutSeconds` (240), `TurnLeaseSeconds` (300) e `HistoryRetentionDays` (180; 0 desliga). Como o agente trata histórico, falhas e dados pessoais: [`docs/assistente.md`](docs/assistente.md).
+Configuração (`Assistant`): `MaxHistoryMessages` (20), `MaxPatientMessageLength` (1000), `ModelTimeoutSeconds` (240), `TurnLeaseSeconds` (300) e `HistoryRetentionDays` (180, para qualquer conversa, inclusive as que estão com a clínica; 0 desliga). Como o agente trata histórico, falhas e dados pessoais: [`docs/assistente.md`](docs/assistente.md).
 
 ## Configurar o Google Agenda
 

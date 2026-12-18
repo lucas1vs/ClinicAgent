@@ -24,8 +24,8 @@ public sealed class AssistantOptions
     // requisição original com certeza terminou, e o que ficou em Started pode ser verificado.
     public int TurnLeaseSeconds { get; set; } = 300;
 
-    // Conversas com o assistente sem mensagens há mais que isso são apagadas pela rotina automática.
-    // 0 desliga.
+    // Conversas sem mensagens há mais que isso (com o assistente ou com a clínica) são apagadas pela rotina
+    // automática. 0 desliga.
     public int HistoryRetentionDays { get; set; } = 180;
 
     public TimeSpan TurnLease => TimeSpan.FromSeconds(Math.Max(TurnLeaseSeconds, ModelTimeoutSeconds + 30));

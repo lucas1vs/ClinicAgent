@@ -32,10 +32,11 @@ public interface IConversationRepository
 
     Task AddMessageAsync(ConversationMessage message);
 
-    // Apaga a conversa, as mensagens e o registro de operações (exclusão a pedido do paciente).
+    // Apaga a conversa, as mensagens e o registro de operações numa transação (exclusão a pedido do paciente).
     Task DeleteAsync(Conversation conversation);
 
-    // Retenção: apaga conversas com o assistente paradas desde antes de cutoffUtc. Devolve quantas.
+    // Retenção: apaga, numa transação, conversas (de qualquer status) sem mensagens desde antes de cutoffUtc.
+    // Devolve quantas.
     Task<int> DeleteInactiveSinceAsync(DateTime cutoffUtc);
 
     // Lança ConversationConflictException se outra gravação mexeu na mesma conversa ao mesmo tempo.

@@ -17,8 +17,15 @@ namespace ClinicAgent.Application.Assistant;
 // 5. erro inesperado: o resultado é desconhecido. Descarta as alterações pendentes, verifica o estado
 //    real no banco e só então decide (Succeeded, NotExecuted ou, sem conclusão, Unknown).
 // Também recusa qualquer ferramenta quando a conversa está com a clínica.
+//
+// Concorrência: a chave vai em cada chamada (AIFunctionArguments.Context), sem estado compartilhado. Além
+// disso, as ferramentas usam o mesmo DbContext (não é thread-safe), então o guard roda uma chamada por vez
+// mesmo que o FunctionInvokingChatClient seja configurado com AllowConcurrentInvocation = true.
 public sealed class ToolExecutionGuard
 {
+    // Chave em AIFunctionArguments.Context. Fica fora do esquema da ferramenta: o modelo não envia nem vê.
+    public const string IdempotencyKeyContextKey = "clinicagent.idempotency-key";
+
     public static readonly IReadOnlySet<string> MutatingTools = new HashSet<string>(StringComparer.Ordinal)
     {
         "MarcarConsulta", "ConfirmarConsulta", "RemarcarConsulta", "CancelarConsulta"
@@ -35,16 +42,15 @@ public sealed class ToolExecutionGuard
 
     private readonly Conversation _conversation;
     private readonly Guid _patientMessageId;
-    private readonly SchedulingTools _tools;
     private readonly IToolExecutionRepository _executions;
     private readonly IConversationRepository _conversations;
     private readonly ToolExecutionReconciler _reconciler;
     private readonly TimeProvider _timeProvider;
+    private readonly SemaphoreSlim _gate = new(1, 1);
 
     public ToolExecutionGuard(
         Conversation conversation,
         Guid patientMessageId,
-        SchedulingTools tools,
         IToolExecutionRepository executions,
         IConversationRepository conversations,
         ToolExecutionReconciler reconciler,
@@ -52,7 +58,6 @@ public sealed class ToolExecutionGuard
     {
         _conversation = conversation;
         _patientMessageId = patientMessageId;
-        _tools = tools;
         _executions = executions;
         _conversations = conversations;
         _reconciler = reconciler;
@@ -68,6 +73,20 @@ public sealed class ToolExecutionGuard
     public bool IsBlocked => _conversation.IsWithHuman;
 
     public async Task<object?> InvokeAsync(AIFunction inner, AIFunctionArguments arguments, CancellationToken cancellationToken)
+    {
+        await _gate.WaitAsync(cancellationToken);
+
+        try
+        {
+            return await InvokeOneAsync(inner, arguments, cancellationToken);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    private async Task<object?> InvokeOneAsync(AIFunction inner, AIFunctionArguments arguments, CancellationToken cancellationToken)
     {
         if (IsBlocked || HasUnknownOutcome)
             return ToolResult<string>.Fail(IsBlocked ? BlockedByHumanMessage : UnknownOutcomeMessage);
@@ -101,16 +120,11 @@ public sealed class ToolExecutionGuard
 
         try
         {
-            _tools.IdempotencyKey = key;
-            result = await inner.InvokeAsync(arguments, cancellationToken);
+            result = await inner.InvokeAsync(WithIdempotencyKey(arguments, key), cancellationToken);
         }
         catch (Exception exception)
         {
             return await ResolveUnknownAsync(execution, exception.GetType().Name);
-        }
-        finally
-        {
-            _tools.IdempotencyKey = null;
         }
 
         var json = ToJson(result);
@@ -168,6 +182,22 @@ public sealed class ToolExecutionGuard
             return ToolResult<string>.Fail(UnknownOutcomeMessage);
         }
     }
+
+    // Cópia dos argumentos desta chamada, com a chave no contexto (os argumentos originais não mudam).
+    private static AIFunctionArguments WithIdempotencyKey(AIFunctionArguments arguments, string key)
+    {
+        var copy = new AIFunctionArguments(arguments) { Services = arguments.Services };
+        copy.Context = arguments.Context is null
+            ? new Dictionary<object, object?>()
+            : new Dictionary<object, object?>(arguments.Context);
+        copy.Context[IdempotencyKeyContextKey] = key;
+        return copy;
+    }
+
+    public static string? ReadIdempotencyKey(AIFunctionArguments? arguments) =>
+        arguments?.Context is { } context && context.TryGetValue(IdempotencyKeyContextKey, out var value)
+            ? value as string
+            : null;
 
     private void Discard()
     {

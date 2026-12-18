@@ -207,7 +207,7 @@ public sealed class HandleChatMessageUseCase
         var schedulingTools = _toolsFactory.Create(session);
         var handoff = new HandoffTool(conversation, _timeProvider);
         var guard = new ToolExecutionGuard(
-            conversation, turn.MessageId, schedulingTools, _executions, _conversations, _reconciler, _timeProvider);
+            conversation, turn.MessageId, _executions, _conversations, _reconciler, _timeProvider);
         var options = new ChatOptions { Tools = CreateTools(schedulingTools, handoff, guard) };
 
         ChatResponse? response = null;

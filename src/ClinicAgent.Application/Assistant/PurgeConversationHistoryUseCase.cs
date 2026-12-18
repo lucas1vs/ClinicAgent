@@ -2,8 +2,9 @@ using ClinicAgent.Application.Abstractions.Persistence;
 
 namespace ClinicAgent.Application.Assistant;
 
-// Retenção: apaga conversas com o assistente sem mensagens há mais de Assistant:HistoryRetentionDays.
-// Conversas com a clínica (Human) ficam até a clínica devolver.
+// Retenção: apaga conversas sem mensagens há mais de Assistant:HistoryRetentionDays (padrão 180), com
+// mensagens e registro de operações. Vale também para conversas com a clínica (Human): como a clínica não é
+// notificada, uma conversa esquecida não pode guardar dados pessoais para sempre.
 public sealed class PurgeConversationHistoryUseCase
 {
     private readonly IConversationRepository _conversationRepository;

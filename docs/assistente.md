@@ -43,11 +43,13 @@ Cada mensagem do paciente é um turno com estado (`TurnStatus`): `Processing`, `
 
 Marcar, confirmar, remarcar e cancelar passam pelo `ToolExecutionGuard`:
 
-1. Calcula a **chave de idempotência**: SHA-256 de (turno + ferramenta + argumentos normalizados).
+1. Calcula a **chave de idempotência**: SHA-256 de (turno + ferramenta + argumentos normalizados). A chave vai **em cada chamada** (`AIFunctionArguments.Context`, fora do esquema que o modelo vê), sem estado compartilhado entre chamadas.
 2. Se já existe registro com essa chave, devolve o resultado gravado e **não executa de novo**.
 3. Grava o registro com status **`Started` antes** de executar (índice único na chave).
 4. Executa. Recusa da regra de negócio = `Failed` (falha confirmada, nada foi feito). Sucesso = `Succeeded`, com o resultado mínimo (id, status, início e fim da consulta).
 5. **Erro inesperado = resultado desconhecido.** As alterações pendentes na memória são descartadas, e o estado real é verificado no banco (`ToolExecutionReconciler`). A operação nunca é repetida automaticamente.
+
+**Chamadas em paralelo:** a configuração usa `AllowConcurrentInvocation = false`, e o guard também roda uma chamada de ferramenta por vez (as ferramentas usam o mesmo `DbContext`, que não é thread-safe). Assim, mesmo que alguém ligue a execução em paralelo no `FunctionInvokingChatClient`, duas operações da mesma resposta não se misturam.
 
 Verificação do estado real:
 
@@ -83,8 +85,9 @@ O SQL Server é a fonte da verdade das consultas. O Google Agenda é sincronizad
 
 - O assistente **não pede** CPF, nome, e-mail nem outros dados pessoais nesta etapa (regra no prompt; o canal não faz cadastro).
 - Mesmo assim, o paciente pode mandar dados por conta própria. **CPF, e-mail e telefone são trocados por marcadores** antes de gravar e antes de mandar ao modelo (`PersonalDataRedactor`). A resposta do modelo passa pelo mesmo filtro.
-- **Retenção:** conversas com o assistente sem mensagens há mais de `Assistant:HistoryRetentionDays` dias (padrão 180; 0 desliga) são apagadas pela rotina automática, com as mensagens e o registro de operações. Conversas com a clínica ficam até serem devolvidas.
+- **Retenção:** conversas sem mensagens há mais de `Assistant:HistoryRetentionDays` dias (padrão 180; 0 desliga) são apagadas pela rotina automática, com as mensagens e o registro de operações. Vale para **qualquer status, inclusive conversas com a clínica**: como a clínica não é notificada, uma conversa esquecida não pode guardar dados para sempre. Cada mensagem do paciente (também as que ficam para a clínica) conta como atividade, e um turno em andamento nunca é apagado.
 - **Exclusão a pedido:** o pedido vai para a clínica (`HandoffDetector`), que apaga com `DELETE /api/dev/conversations/{id}`. As consultas não são apagadas, porque são registros da clínica.
+- **Exclusão atômica:** a exclusão (a pedido ou pela retenção) apaga operações, mensagens e conversa numa única transação. Se uma etapa falhar, nada é apagado.
 
 ## Segurança do endpoint
 

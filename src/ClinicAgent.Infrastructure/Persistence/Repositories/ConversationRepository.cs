@@ -83,30 +83,48 @@ public class ConversationRepository : IConversationRepository, IToolExecutionRep
     public async Task AddMessageAsync(ConversationMessage message) =>
         await _context.ConversationMessages.AddAsync(message);
 
+    // Tudo numa transação: se uma etapa falhar, nada é apagado (sem exclusão parcial).
     public async Task DeleteAsync(Conversation conversation)
     {
-        await _context.ToolExecutions.Where(t => t.ConversationId == conversation.ConversationId).ExecuteDeleteAsync();
-        await _context.ConversationMessages.Where(m => m.ConversationId == conversation.ConversationId).ExecuteDeleteAsync();
-        await _context.Conversations.Where(c => c.ConversationId == conversation.ConversationId).ExecuteDeleteAsync();
+        var id = conversation.ConversationId;
+
+        await InTransactionAsync(async () =>
+        {
+            await _context.ToolExecutions.Where(t => t.ConversationId == id).ExecuteDeleteAsync();
+            await _context.ConversationMessages.Where(m => m.ConversationId == id).ExecuteDeleteAsync();
+            return await _context.Conversations.Where(c => c.ConversationId == id).ExecuteDeleteAsync();
+        });
+
         _context.Entry(conversation).State = EntityState.Detached;
     }
 
+    // Retenção para qualquer status (com o assistente ou com a clínica): conta a partir da última mensagem.
+    // Um turno em andamento atualiza LastMessageAt ao começar, então nunca é apagado no meio.
     public async Task<int> DeleteInactiveSinceAsync(DateTime cutoffUtc)
     {
-        // Conversas com a clínica ou com turno em andamento ficam até voltarem ao normal.
         var ids = _context.Conversations
             .Where(c => c.LastMessageAt < cutoffUtc &&
-                        c.Status == ConversationStatus.Assistant &&
-                        c.ProcessingMessageId == null)
+                        (c.ProcessingStartedAt == null || c.ProcessingStartedAt < cutoffUtc))
             .Select(c => c.ConversationId);
 
-        await using var transaction = await _context.Database.BeginTransactionAsync();
-        await _context.ToolExecutions.Where(t => ids.Contains(t.ConversationId)).ExecuteDeleteAsync();
-        await _context.ConversationMessages.Where(m => ids.Contains(m.ConversationId)).ExecuteDeleteAsync();
-        var deleted = await _context.Conversations.Where(c => ids.Contains(c.ConversationId)).ExecuteDeleteAsync();
-        await transaction.CommitAsync();
+        return await InTransactionAsync(async () =>
+        {
+            await _context.ToolExecutions.Where(t => ids.Contains(t.ConversationId)).ExecuteDeleteAsync();
+            await _context.ConversationMessages.Where(m => ids.Contains(m.ConversationId)).ExecuteDeleteAsync();
+            return await _context.Conversations.Where(c => ids.Contains(c.ConversationId)).ExecuteDeleteAsync();
+        });
+    }
 
-        return deleted;
+    private async Task<int> InTransactionAsync(Func<Task<int>> work)
+    {
+        // Já dentro de uma transação de quem chamou: participa dela.
+        if (_context.Database.CurrentTransaction is not null)
+            return await work();
+
+        await using var transaction = await _context.Database.BeginTransactionAsync();
+        var result = await work();
+        await transaction.CommitAsync();
+        return result;
     }
 
     public async Task<ToolExecution?> GetByKeyAsync(string idempotencyKey) =>

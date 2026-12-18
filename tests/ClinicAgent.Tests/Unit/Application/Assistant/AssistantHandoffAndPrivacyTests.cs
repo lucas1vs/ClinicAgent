@@ -183,30 +183,91 @@ public class AssistantHandoffAndPrivacyTests
                 .ExecuteAsync(Guid.NewGuid(), result.ConversationId));
     }
 
+    private static PurgeConversationHistoryUseCase Purge(AssistantTestContext ctx) =>
+        new(new ConversationRepository(ctx.Scheduling.Context), ctx.Options, ctx.Scheduling.Time);
+
     [Fact]
-    public async Task Retention_ShouldDeleteOldAssistantConversations_AndKeepRecentOrWithClinic()
+    public async Task Retention_ShouldDeleteInactiveConversationsOfAnyStatus_AndKeepRecent()
     {
         await using var ctx = await AssistantTestContext.CreateAsync();
-        ctx.Options.HistoryRetentionDays = 30;
+        ctx.Options.HistoryRetentionDays = 180;
         var withClinic = await ctx.AddContactAsync("+5511777777777");
         var recent = await ctx.AddContactAsync("+5511666666666");
+        var withClinicSession = new AssistantSession(ctx.Scheduling.Clinic.ClinicId, withClinic.ContactId);
 
         ctx.Model.Reply("Olá!");
-        await ctx.SendAsync("Oi");                                                         // vai vencer
-        await ctx.SendAsync("Quero falar com um atendente",
-            new AssistantSession(ctx.Scheduling.Clinic.ClinicId, withClinic.ContactId));    // com a clínica
+        await ctx.SendAsync("Oi");                                        // com o assistente, vai vencer
+        await ctx.SendAsync("Quero falar com um atendente", withClinicSession); // com a clínica, vai vencer
 
-        ctx.Scheduling.Time.Advance(TimeSpan.FromDays(31));
+        ctx.Scheduling.Time.Advance(TimeSpan.FromDays(181));
         ctx.Model.Reply("Olá!");
         await ctx.SendAsync("Oi", new AssistantSession(ctx.Scheduling.Clinic.ClinicId, recent.ContactId));
 
-        var deleted = await new PurgeConversationHistoryUseCase(
-            new ConversationRepository(ctx.Scheduling.Context), ctx.Options, ctx.Scheduling.Time).ExecuteAsync();
+        var deleted = await Purge(ctx).ExecuteAsync();
 
-        Assert.Equal(1, deleted);
+        Assert.Equal(2, deleted);
         ctx.Scheduling.Context.ChangeTracker.Clear();
-        var remaining = await ctx.Scheduling.Context.Conversations.Select(c => c.ContactId).ToListAsync();
-        Assert.Equal(new[] { withClinic.ContactId, recent.ContactId }.Order(), remaining.Order());
+        Assert.Equal([recent.ContactId], await ctx.Scheduling.Context.Conversations.Select(c => c.ContactId).ToListAsync());
+        Assert.Equal(2, await ctx.Scheduling.Context.ConversationMessages.CountAsync());
+    }
+
+    [Fact]
+    public async Task Retention_ShouldKeepConversationWithClinic_WhilePatientKeepsWriting()
+    {
+        await using var ctx = await AssistantTestContext.CreateAsync();
+        ctx.Options.HistoryRetentionDays = 180;
+        await ctx.SendAsync("Quero falar com um atendente");
+
+        ctx.Scheduling.Time.Advance(TimeSpan.FromDays(170));
+        await ctx.SendAsync("Alguém vai me responder?"); // fica para a clínica e conta como atividade
+        ctx.Scheduling.Time.Advance(TimeSpan.FromDays(20));
+
+        Assert.Equal(0, await Purge(ctx).ExecuteAsync());
+        Assert.Equal(ConversationStatus.Human, (await ctx.ConversationAsync()).Status);
+    }
+
+    [Fact]
+    public async Task Retention_ShouldBeAtomic_WhenAStepFails()
+    {
+        await using var ctx = await AssistantTestContext.CreateAsync();
+        ctx.Options.HistoryRetentionDays = 30;
+        ctx.Model.CallTool("MarcarConsulta", ctx.BookArguments()).Reply("Reservado.");
+        await ctx.SendAsync("Marca terça às 9h");
+        ctx.Scheduling.Time.Advance(TimeSpan.FromDays(31));
+        await FailDeletingConversationsAsync(ctx);
+
+        await Assert.ThrowsAnyAsync<Exception>(() => Purge(ctx).ExecuteAsync());
+
+        await AssertNothingDeletedAsync(ctx);
+    }
+
+    [Fact]
+    public async Task DeleteConversation_ShouldBeAtomic_WhenAStepFails()
+    {
+        await using var ctx = await AssistantTestContext.CreateAsync();
+        ctx.Model.CallTool("MarcarConsulta", ctx.BookArguments()).Reply("Reservado.");
+        var result = await ctx.SendAsync("Marca terça às 9h");
+        await FailDeletingConversationsAsync(ctx);
+
+        await Assert.ThrowsAnyAsync<Exception>(() =>
+            new DeleteConversationUseCase(new ConversationRepository(ctx.Scheduling.Context))
+                .ExecuteAsync(ctx.Scheduling.Clinic.ClinicId, result.ConversationId));
+
+        await AssertNothingDeletedAsync(ctx);
+    }
+
+    // A última etapa (apagar a conversa) falha depois que as operações e as mensagens já foram apagadas.
+    private static Task FailDeletingConversationsAsync(AssistantTestContext ctx) =>
+        ctx.Scheduling.Context.Database.ExecuteSqlRawAsync(
+            "CREATE TRIGGER fail_delete_conversation BEFORE DELETE ON Conversations " +
+            "BEGIN SELECT RAISE(ABORT, 'falha simulada'); END;");
+
+    private static async Task AssertNothingDeletedAsync(AssistantTestContext ctx)
+    {
+        ctx.Scheduling.Context.ChangeTracker.Clear();
+        Assert.Equal(1, await ctx.Scheduling.Context.Conversations.CountAsync());
+        Assert.Equal(2, await ctx.Scheduling.Context.ConversationMessages.CountAsync());
+        Assert.Equal(1, await ctx.Scheduling.Context.ToolExecutions.CountAsync());
     }
 
     [Fact]
@@ -218,10 +279,7 @@ public class AssistantHandoffAndPrivacyTests
         await ctx.SendAsync("Oi");
         ctx.Scheduling.Time.Advance(TimeSpan.FromDays(1000));
 
-        var deleted = await new PurgeConversationHistoryUseCase(
-            new ConversationRepository(ctx.Scheduling.Context), ctx.Options, ctx.Scheduling.Time).ExecuteAsync();
-
-        Assert.Equal(0, deleted);
+        Assert.Equal(0, await Purge(ctx).ExecuteAsync());
     }
 }
 
