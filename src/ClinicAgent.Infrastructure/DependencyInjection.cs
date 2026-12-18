@@ -39,6 +39,7 @@ public static class DependencyInjection
         services.AddScoped<IEmailVerificationRepository, EmailVerificationRepository>();
         services.AddScoped<IGoogleCalendarConnectionRepository, GoogleCalendarConnectionRepository>();
         services.AddScoped<IConversationRepository, ConversationRepository>();
+        services.AddScoped<IToolExecutionRepository, ConversationRepository>();
 
         // Segurança: as chaves vêm de user-secrets ou variáveis de ambiente, nunca do repositório.
         // São lidas só quando um serviço é usado, para a API subir mesmo sem elas configuradas.
@@ -49,6 +50,9 @@ public static class DependencyInjection
             new CpfProtector(
                 RequireSetting(configuration, "Security:CpfHmacKey"),
                 RequireSetting(configuration, "Security:CpfEncryptionKey")));
+
+        services.AddSingleton<IMessageFingerprint>(_ =>
+            new MessageFingerprint(RequireSetting(configuration, "Security:CpfHmacKey")));
 
         services.AddSingleton<ISecretProtector>(_ =>
             new AesGcmSecretProtector(RequireSetting(configuration, "Security:TokenEncryptionKey")));

@@ -2,10 +2,12 @@ using ClinicAgent.Domain.Enums;
 
 namespace ClinicAgent.Domain.Entities;
 
-// Conversa de um contato com a clínica. Existe uma por contato e clínica (como um chat do WhatsApp).
+// Conversa de um contato com a clínica. Existe UMA por contato e clínica, permanente (como um chat do
+// WhatsApp): não há várias conversas independentes. O modelo só recebe as últimas mensagens.
 public class Conversation
 {
     public const int MaxHandoffReasonLength = 500;
+    public const int MaxReturnedByLength = 100;
 
     public Guid ConversationId { get; private set; }
     public Guid ClinicId { get; private set; }
@@ -15,6 +17,17 @@ public class Conversation
     public DateTime? HandedOffAt { get; private set; }
     public DateTime CreatedAt { get; private set; }
     public DateTime LastMessageAt { get; private set; }
+
+    // Quem devolveu a conversa para a IA da última vez, e quando.
+    public string? ReturnedBy { get; private set; }
+    public DateTime? ReturnedAt { get; private set; }
+
+    // Turno em andamento: só uma mensagem é respondida por vez em cada conversa.
+    public Guid? ProcessingMessageId { get; private set; }
+    public DateTime? ProcessingStartedAt { get; private set; }
+
+    // Muda a cada gravação; duas requisições que alteram a mesma conversa ao mesmo tempo não passam juntas.
+    public Guid Version { get; private set; }
 
     public Clinic Clinic { get; private set; } = null!;
     public Contact Contact { get; private set; } = null!;
@@ -39,6 +52,7 @@ public class Conversation
         Status = ConversationStatus.Assistant;
         CreatedAt = nowUtc;
         LastMessageAt = nowUtc;
+        Version = Guid.NewGuid();
     }
 
     public bool IsWithHuman => Status == ConversationStatus.Human;
@@ -56,18 +70,47 @@ public class Conversation
         Status = ConversationStatus.Human;
         HandoffReason = reason.Length > MaxHandoffReasonLength ? reason[..MaxHandoffReasonLength] : reason;
         HandedOffAt = nowUtc;
+        Version = Guid.NewGuid();
     }
 
-    // A clínica devolve a conversa para a IA.
-    public void ReturnToAssistant()
+    // A clínica devolve a conversa para a IA. O motivo e a data da passagem continuam gravados
+    // até a próxima passagem, junto com quem devolveu.
+    public void ReturnToAssistant(string returnedBy, DateTime nowUtc)
     {
+        if (string.IsNullOrWhiteSpace(returnedBy))
+            throw new ArgumentException("Informe quem está devolvendo a conversa.");
+
         if (!IsWithHuman)
             throw new InvalidOperationException("A conversa já está com o assistente.");
 
+        returnedBy = returnedBy.Trim();
         Status = ConversationStatus.Assistant;
-        HandoffReason = null;
-        HandedOffAt = null;
+        ReturnedBy = returnedBy.Length > MaxReturnedByLength ? returnedBy[..MaxReturnedByLength] : returnedBy;
+        ReturnedAt = nowUtc;
+        Version = Guid.NewGuid();
     }
 
-    public void Touch(DateTime nowUtc) => LastMessageAt = nowUtc;
+    // Há um turno em andamento que ainda não passou do prazo?
+    public bool IsProcessing(DateTime nowUtc, TimeSpan lease) =>
+        ProcessingMessageId is not null && ProcessingStartedAt is not null && nowUtc - ProcessingStartedAt.Value < lease;
+
+    public void StartProcessing(Guid patientMessageId, DateTime nowUtc)
+    {
+        ProcessingMessageId = patientMessageId;
+        ProcessingStartedAt = nowUtc;
+        Version = Guid.NewGuid();
+    }
+
+    public void FinishProcessing(DateTime nowUtc)
+    {
+        ProcessingMessageId = null;
+        ProcessingStartedAt = null;
+        Touch(nowUtc);
+    }
+
+    public void Touch(DateTime nowUtc)
+    {
+        LastMessageAt = nowUtc;
+        Version = Guid.NewGuid();
+    }
 }

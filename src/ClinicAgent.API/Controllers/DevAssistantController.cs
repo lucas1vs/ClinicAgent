@@ -25,6 +25,9 @@ public sealed class DevAssistantController : ControllerBase
 
     public sealed record HumanConversationMessage(string Role, string Content, DateTime CreatedAt);
 
+    // Sem login na API, "quem devolveu" é informado aqui e gravado como veio (ver README, limitações).
+    public sealed record ReturnToAssistantRequest(string ReturnedBy);
+
     private const int MessagesShownToClinic = 10;
 
     private readonly IWebHostEnvironment _environment;
@@ -83,7 +86,7 @@ public sealed class DevAssistantController : ControllerBase
 
         foreach (var conversation in conversations)
         {
-            var messages = await repository.ListRecentMessagesAsync(conversation.ConversationId, MessagesShownToClinic);
+            var messages = await repository.ListLastMessagesAsync(conversation.ConversationId, MessagesShownToClinic);
 
             result.Add(new HumanConversationResponse(
                 conversation.ConversationId,
@@ -99,11 +102,29 @@ public sealed class DevAssistantController : ControllerBase
     // A clínica terminou o atendimento e devolve a conversa para a IA.
     [HttpPost("conversations/{conversationId:guid}/return-to-assistant")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> ReturnToAssistant(
         Guid conversationId,
+        [FromBody] ReturnToAssistantRequest request,
         [FromServices] AssistantOptions options,
         [FromServices] ReturnConversationToAssistantUseCase useCase)
+    {
+        if (!_environment.IsDevelopment())
+            return NotFound();
+
+        await useCase.ExecuteAsync(options.ClinicId, conversationId, request.ReturnedBy);
+        return NoContent();
+    }
+
+    // Exclusão do histórico a pedido do paciente (LGPD).
+    [HttpDelete("conversations/{conversationId:guid}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> DeleteConversation(
+        Guid conversationId,
+        [FromServices] AssistantOptions options,
+        [FromServices] DeleteConversationUseCase useCase)
     {
         if (!_environment.IsDevelopment())
             return NotFound();

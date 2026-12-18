@@ -30,6 +30,19 @@ public class ConversationConfiguration : IEntityTypeConfiguration<Conversation>
             .IsRequired()
             .HasConversion(v => v, v => DateTime.SpecifyKind(v, DateTimeKind.Utc));
 
+        builder.Property(c => c.ReturnedBy)
+            .HasMaxLength(Conversation.MaxReturnedByLength);
+
+        builder.Property(c => c.ReturnedAt)
+            .HasConversion(v => v, v => v.HasValue ? DateTime.SpecifyKind(v.Value, DateTimeKind.Utc) : v);
+
+        builder.Property(c => c.ProcessingStartedAt)
+            .HasConversion(v => v, v => v.HasValue ? DateTime.SpecifyKind(v.Value, DateTimeKind.Utc) : v);
+
+        // Concorrência otimista: muda a cada gravação (funciona no SQL Server e no SQLite dos testes).
+        builder.Property(c => c.Version)
+            .IsConcurrencyToken();
+
         builder.Ignore(c => c.IsWithHuman);
 
         // Uma conversa por contato em cada clínica.
@@ -38,6 +51,9 @@ public class ConversationConfiguration : IEntityTypeConfiguration<Conversation>
 
         // Lista de conversas esperando a clínica.
         builder.HasIndex(c => new { c.ClinicId, c.Status });
+
+        // Retenção: conversas paradas há muito tempo.
+        builder.HasIndex(c => c.LastMessageAt);
 
         builder.HasOne(c => c.Clinic)
             .WithMany()

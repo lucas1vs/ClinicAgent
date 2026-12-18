@@ -9,7 +9,8 @@ public sealed record BookAppointmentCommand(
     Guid ContactId,
     Guid ProfessionalId,
     Guid ServiceId,
-    DateTime StartUtc);
+    DateTime StartUtc,
+    string? IdempotencyKey = null);
 
 // Cria a consulta como Pending, reservando o horário por 30 minutos até o paciente confirmar.
 public class BookAppointmentUseCase
@@ -85,6 +86,9 @@ public class BookAppointmentUseCase
             command.StartUtc,
             command.StartUtc.Add(service.Duration),
             _timeProvider.GetUtcNow().UtcDateTime);
+
+        if (command.IdempotencyKey is not null)
+            appointment.SetIdempotencyKey(command.IdempotencyKey);
 
         await _appointmentRepository.AddAsync(appointment);
         await _appointmentRepository.SaveChangesAsync();

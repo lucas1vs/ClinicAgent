@@ -16,4 +16,17 @@ public sealed class AssistantOptions
 
     // Tamanho máximo da mensagem do paciente.
     public int MaxPatientMessageLength { get; set; } = 1000;
+
+    // Tempo máximo de uma resposta do modelo (com as chamadas de ferramentas).
+    public int ModelTimeoutSeconds { get; set; } = 240;
+
+    // Prazo do turno em andamento. Tem que ser maior que ModelTimeoutSeconds: passado o prazo, a
+    // requisição original com certeza terminou, e o que ficou em Started pode ser verificado.
+    public int TurnLeaseSeconds { get; set; } = 300;
+
+    // Conversas com o assistente sem mensagens há mais que isso são apagadas pela rotina automática.
+    // 0 desliga.
+    public int HistoryRetentionDays { get; set; } = 180;
+
+    public TimeSpan TurnLease => TimeSpan.FromSeconds(Math.Max(TurnLeaseSeconds, ModelTimeoutSeconds + 30));
 }

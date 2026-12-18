@@ -1,5 +1,4 @@
 using System.Text.Json;
-using ClinicAgent.Application.Abstractions.Persistence;
 using ClinicAgent.Application.Assistant;
 using ClinicAgent.Domain.Entities;
 using ClinicAgent.Domain.Enums;
@@ -10,6 +9,7 @@ using Microsoft.Extensions.AI;
 
 namespace ClinicAgent.Tests.Unit.Application.Assistant;
 
+// Fluxo principal: primeira mensagem, continuidade, histórico, ferramentas, isolamento, limites, falhas.
 public class HandleChatMessageUseCaseTests
 {
     private static string Json(object? value) => JsonSerializer.Serialize(value);
@@ -26,15 +26,24 @@ public class HandleChatMessageUseCaseTests
         Assert.Equal(ConversationStatus.Assistant, result.Status);
         Assert.False(result.Duplicate);
 
-        var conversation = await ctx.Scheduling.Context.Conversations.SingleAsync();
+        var conversation = await ctx.ConversationAsync();
         Assert.Equal(result.ConversationId, conversation.ConversationId);
         Assert.Equal(ctx.Scheduling.Clinic.ClinicId, conversation.ClinicId);
         Assert.Equal(ctx.Scheduling.Contact.ContactId, conversation.ContactId);
+        Assert.Null(conversation.ProcessingMessageId);
 
         var messages = await ctx.MessagesAsync();
         Assert.Collection(messages,
-            m => { Assert.Equal(1, m.Sequence); Assert.Equal(MessageRole.Patient, m.Role); Assert.Equal("Oi", m.Content); },
-            m => { Assert.Equal(2, m.Sequence); Assert.Equal(MessageRole.Assistant, m.Role); Assert.Equal("Olá! Como posso ajudar?", m.Content); });
+            m =>
+            {
+                Assert.Equal((1, MessageRole.Patient, "Oi", TurnStatus.Answered), (m.Sequence, m.Role, m.Content, m.TurnStatus));
+                Assert.Equal(AssistantTestContext.Fingerprint.Compute("Oi"), m.ContentFingerprint);
+            },
+            m =>
+            {
+                Assert.Equal((2, MessageRole.Assistant, "Olá! Como posso ajudar?"), (m.Sequence, m.Role, m.Content));
+                Assert.Equal(messages[0].MessageId, m.ReplyToMessageId);
+            });
     }
 
     [Fact]
@@ -59,21 +68,21 @@ public class HandleChatMessageUseCaseTests
     }
 
     [Fact]
-    public async Task History_ShouldComeFromDatabase_WhenANewUseCaseInstanceHandlesTheNextMessage()
+    public async Task History_ShouldComeFromDatabase_InANewRequest()
     {
         await using var ctx = await AssistantTestContext.CreateAsync();
         ctx.Model.Reply("Primeira resposta.").Reply("Segunda resposta.");
 
-        await ctx.CreateUseCase().ExecuteAsync(ctx.Session, "Primeira pergunta");
-        ctx.Scheduling.Context.ChangeTracker.Clear();
-        await ctx.CreateUseCase().ExecuteAsync(ctx.Session, "Segunda pergunta");
+        await ctx.SendAsync("Primeira pergunta");
+        await using var other = ctx.Scheduling.WithNewContext();
+        await ctx.CreateUseCase(other).ExecuteAsync(ctx.Session, "Segunda pergunta");
 
         var sent = ctx.Model.Calls[1].Messages.Skip(1).Select(m => m.Text);
         Assert.Equal(["Primeira pergunta", "Primeira resposta.", "Segunda pergunta"], sent);
     }
 
     [Fact]
-    public async Task ToolCall_ShouldUseSessionAndReturnResultToModel_WithoutPersistingToolMessages()
+    public async Task ToolCall_ShouldReturnResultToModel_WithoutPersistingToolMessages()
     {
         await using var ctx = await AssistantTestContext.CreateAsync();
         ctx.Model
@@ -84,11 +93,11 @@ public class HandleChatMessageUseCaseTests
         var result = await ctx.SendAsync("Quais serviços?");
 
         Assert.Equal("Temos Limpeza de pele, 60 minutos.", result.Reply);
-        var toolResult = Assert.Single(ctx.Model.ToolResultsInLastCall());
-        Assert.Contains("Limpeza de pele", Json(toolResult.Result));
+        Assert.Contains("Limpeza de pele", Json(Assert.Single(ctx.Model.ToolResultsInLastCall()).Result));
 
-        // Só as mensagens visíveis ficam gravadas e voltam no histórico.
+        // Só as mensagens visíveis ficam gravadas e voltam no histórico; leitura não gera registro de operação.
         Assert.Equal(2, (await ctx.MessagesAsync()).Count);
+        Assert.Empty(await ctx.ExecutionsAsync());
 
         await ctx.SendAsync("Obrigado");
         var replayed = ctx.Model.Calls[^1].Messages;
@@ -97,29 +106,25 @@ public class HandleChatMessageUseCaseTests
     }
 
     [Fact]
-    public async Task MarcarConsulta_ShouldBookForTheSessionContact()
+    public async Task MarcarConsulta_ShouldBookForSessionContact_AndRecordExecution()
     {
         await using var ctx = await AssistantTestContext.CreateAsync();
-        var s = ctx.Scheduling;
-        ctx.Model
-            .CallTool("MarcarConsulta", new()
-            {
-                ["patientId"] = s.Patient.PatientId.ToString(),
-                ["professionalId"] = s.Professional.ProfessionalId.ToString(),
-                ["serviceId"] = s.Service.ServiceId.ToString(),
-                ["inicio"] = "2026-12-08T09:00"
-            })
-            .Reply("Reservei terça às 9h. Confirma?");
+        ctx.Model.CallTool("MarcarConsulta", ctx.BookArguments()).Reply("Reservei terça às 9h. Confirma?");
 
         var result = await ctx.SendAsync("Pode marcar terça às 9h");
 
         Assert.Equal("Reservei terça às 9h. Confirma?", result.Reply);
         Assert.Contains("\"success\":true", Json(Assert.Single(ctx.Model.ToolResultsInLastCall()).Result));
 
-        var appointment = await s.Context.Appointments.SingleAsync();
-        Assert.Equal(s.Contact.ContactId, appointment.ContactId);
+        var appointment = Assert.Single(await ctx.AppointmentsAsync());
+        Assert.Equal(ctx.Scheduling.Contact.ContactId, appointment.ContactId);
         Assert.Equal(SchedulingTestContext.Local(SchedulingTestContext.Tuesday, 9), appointment.StartAt);
-        Assert.Equal(AppointmentStatus.Pending, appointment.Status);
+
+        var execution = Assert.Single(await ctx.ExecutionsAsync());
+        Assert.Equal(("MarcarConsulta", ToolExecutionStatus.Succeeded), (execution.ToolName, execution.Status));
+        Assert.Equal(execution.IdempotencyKey, appointment.IdempotencyKey);
+        Assert.Contains(appointment.AppointmentId.ToString(), execution.ResultJson);
+        Assert.DoesNotContain("Maria", execution.ResultJson);
     }
 
     [Fact]
@@ -138,9 +143,8 @@ public class HandleChatMessageUseCaseTests
             new AssistantSession(ctx.Scheduling.Clinic.ClinicId, intruder.ContactId));
 
         Assert.Contains("\"success\":false", Json(Assert.Single(ctx.Model.ToolResultsInLastCall()).Result));
-        ctx.Scheduling.Context.ChangeTracker.Clear();
-        var stored = await ctx.Scheduling.Context.Appointments.SingleAsync();
-        Assert.Equal(AppointmentStatus.Confirmed, stored.Status);
+        Assert.Equal(AppointmentStatus.Confirmed, Assert.Single(await ctx.AppointmentsAsync()).Status);
+        Assert.Equal(ToolExecutionStatus.Failed, Assert.Single(await ctx.ExecutionsAsync()).Status);
     }
 
     [Fact]
@@ -197,135 +201,45 @@ public class HandleChatMessageUseCaseTests
     }
 
     [Fact]
-    public async Task ModelFailure_ShouldThrowUnavailable_AndPersistNothing()
+    public async Task ModelFailure_WithoutOperations_ShouldThrowUnavailable_AndMarkTurnFailed()
     {
         await using var ctx = await AssistantTestContext.CreateAsync();
         ctx.Model.Throw(new HttpRequestException("Ollama fora do ar"));
 
         await Assert.ThrowsAsync<AssistantUnavailableException>(() => ctx.SendAsync("Oi"));
 
-        ctx.Scheduling.Context.ChangeTracker.Clear();
-        Assert.Empty(await ctx.Scheduling.Context.Conversations.ToListAsync());
-        Assert.Empty(await ctx.MessagesAsync());
+        var message = Assert.Single(await ctx.MessagesAsync());
+        Assert.Equal(TurnStatus.Failed, message.TurnStatus);
+        Assert.Null((await ctx.ConversationAsync()).ProcessingMessageId);
     }
 
     [Fact]
-    public async Task ModelFailure_OnExistingConversation_ShouldKeepPreviousMessagesOnly()
+    public async Task FailedTurn_ShouldStayOutOfHistory()
     {
         await using var ctx = await AssistantTestContext.CreateAsync();
-        ctx.Model.Reply("Olá!").Throw(new TimeoutException());
+        ctx.Model.Reply("Olá!").Throw(new TimeoutException()).Reply("Tem sim.");
 
         await ctx.SendAsync("Oi");
         await Assert.ThrowsAsync<AssistantUnavailableException>(() => ctx.SendAsync("Tem horário amanhã?"));
+        await ctx.SendAsync("Tem horário na terça?");
 
-        Assert.Equal(["Oi", "Olá!"], (await ctx.MessagesAsync()).Select(m => m.Content));
+        var sent = ctx.Model.Calls[^1].Messages.Skip(1).Select(m => m.Text);
+        Assert.Equal(["Oi", "Olá!", "Tem horário na terça?"], sent);
     }
 
     [Fact]
-    public async Task PersistenceConflict_ShouldThrowConflict_AndKeepConsistentHistory()
+    public async Task FailedTurn_RetriedWithSameMessageId_ShouldResumeWithoutDuplicatingMessage()
     {
         await using var ctx = await AssistantTestContext.CreateAsync();
-        ctx.Model.Reply("Olá!").Reply("Outra resposta.");
-        await ctx.SendAsync("Oi");
+        ctx.Model.Throw(new TimeoutException()).Reply("Olá!");
 
-        // Simula outra requisição que gravou antes: a sequência lida fica desatualizada.
-        var stale = new StaleSequenceRepository(new ConversationRepository(ctx.Scheduling.Context));
+        await Assert.ThrowsAsync<AssistantUnavailableException>(() => ctx.SendAsync("Oi", messageId: "m1"));
+        var retry = await ctx.SendAsync("Oi", messageId: "m1");
 
-        await Assert.ThrowsAsync<ConversationConflictException>(
-            () => ctx.CreateUseCase(stale).ExecuteAsync(ctx.Session, "Segunda"));
-
-        Assert.Equal(["Oi", "Olá!"], (await ctx.MessagesAsync()).Select(m => m.Content));
-    }
-
-    [Fact]
-    public async Task HandoffTool_ShouldPassConversationToClinicAndSaveReason()
-    {
-        await using var ctx = await AssistantTestContext.CreateAsync();
-        ctx.Model
-            .CallTool("EncaminharParaClinica", new() { ["motivo"] = "pediu atendente" })
-            .Reply("Vou chamar a equipe.");
-
-        var result = await ctx.SendAsync("Quero falar com uma pessoa");
-
-        Assert.True(result.HandedOffNow);
-        Assert.Equal(ConversationStatus.Human, result.Status);
-        Assert.Equal("Vou chamar a equipe.", result.Reply);
-
-        ctx.Scheduling.Context.ChangeTracker.Clear();
-        var conversation = await ctx.Scheduling.Context.Conversations.SingleAsync();
-        Assert.Equal(ConversationStatus.Human, conversation.Status);
-        Assert.Equal("pediu atendente", conversation.HandoffReason);
-        Assert.NotNull(conversation.HandedOffAt);
-    }
-
-    [Fact]
-    public async Task Handoff_WithEmptyModelReply_ShouldUseHandoffText()
-    {
-        await using var ctx = await AssistantTestContext.CreateAsync();
-        ctx.Model.CallTool("EncaminharParaClinica", new() { ["motivo"] = "reclamação" }).Reply("");
-
-        var result = await ctx.SendAsync("Quero reclamar");
-
-        Assert.Equal(HandleChatMessageUseCase.HandoffReply, result.Reply);
-    }
-
-    [Fact]
-    public async Task ConversationWithHuman_ShouldSavePatientMessage_WithoutCallingModel()
-    {
-        await using var ctx = await AssistantTestContext.CreateAsync();
-        ctx.Model.CallTool("EncaminharParaClinica", new() { ["motivo"] = "pediu atendente" }).Reply("Vou chamar a equipe.");
-        await ctx.SendAsync("Quero falar com uma pessoa");
-        var callsBefore = ctx.Model.Calls.Count;
-
-        var result = await ctx.SendAsync("Alô? Tem alguém?");
-
-        Assert.Null(result.Reply);
-        Assert.Equal(ConversationStatus.Human, result.Status);
-        Assert.Equal(callsBefore, ctx.Model.Calls.Count);
-        var last = (await ctx.MessagesAsync())[^1];
-        Assert.Equal((3, MessageRole.Patient, "Alô? Tem alguém?"), (last.Sequence, last.Role, last.Content));
-    }
-
-    [Fact]
-    public async Task ReturnToAssistant_ShouldLetAgentAnswerAgain()
-    {
-        await using var ctx = await AssistantTestContext.CreateAsync();
-        ctx.Model.CallTool("EncaminharParaClinica", new() { ["motivo"] = "pediu atendente" }).Reply("Vou chamar a equipe.")
-            .Reply("Voltei! Posso ajudar?");
-        var handed = await ctx.SendAsync("Quero falar com uma pessoa");
-
-        await new ReturnConversationToAssistantUseCase(new ConversationRepository(ctx.Scheduling.Context))
-            .ExecuteAsync(ctx.Scheduling.Clinic.ClinicId, handed.ConversationId);
-        var result = await ctx.SendAsync("Oi de novo");
-
-        Assert.Equal(ConversationStatus.Assistant, result.Status);
-        Assert.Equal("Voltei! Posso ajudar?", result.Reply);
-    }
-
-    [Fact]
-    public async Task ReturnToAssistant_FromAnotherClinic_ShouldThrowNotFound()
-    {
-        await using var ctx = await AssistantTestContext.CreateAsync();
-        ctx.Model.CallTool("EncaminharParaClinica", new() { ["motivo"] = "pediu atendente" }).Reply("Ok.");
-        var handed = await ctx.SendAsync("Quero falar com uma pessoa");
-
-        await Assert.ThrowsAsync<KeyNotFoundException>(() =>
-            new ReturnConversationToAssistantUseCase(new ConversationRepository(ctx.Scheduling.Context))
-                .ExecuteAsync(Guid.NewGuid(), handed.ConversationId));
-    }
-
-    [Fact]
-    public async Task Cpf_ShouldBeRedactedBeforeModelAndDatabase()
-    {
-        await using var ctx = await AssistantTestContext.CreateAsync();
-        ctx.Model.Reply("Seu CPF é 123.456.789-09, certo?");
-
-        var result = await ctx.SendAsync("Meu CPF é 123.456.789-09 e o outro 98765432100");
-
-        var sentToModel = ctx.Model.Calls[0].Messages[^1].Text;
-        Assert.Equal("Meu CPF é [CPF removido] e o outro [CPF removido]", sentToModel);
-        Assert.Equal("Seu CPF é [CPF removido], certo?", result.Reply);
-        Assert.DoesNotContain(await ctx.MessagesAsync(), m => m.Content.Contains("123.456") || m.Content.Contains("98765432100"));
+        Assert.Equal("Olá!", retry.Reply);
+        var messages = await ctx.MessagesAsync();
+        Assert.Equal(2, messages.Count);
+        Assert.Equal(TurnStatus.Answered, messages[0].TurnStatus);
     }
 
     [Fact]
@@ -342,6 +256,20 @@ public class HandleChatMessageUseCaseTests
         Assert.Equal("Resposta da msg-2", again.Reply);
         Assert.Equal(2, ctx.Model.Calls.Count);
         Assert.Equal(4, (await ctx.MessagesAsync()).Count);
+    }
+
+    [Fact]
+    public async Task SameMessageId_WithDifferentContent_ShouldBeRejected()
+    {
+        await using var ctx = await AssistantTestContext.CreateAsync();
+        ctx.Model.Reply("Olá!");
+        await ctx.SendAsync("Oi", messageId: "msg-1");
+
+        var error = await Assert.ThrowsAsync<ConversationConflictException>(() => ctx.SendAsync("Cancela tudo", messageId: "msg-1"));
+
+        Assert.Contains("outro conteúdo", error.Message);
+        Assert.Single(ctx.Model.Calls);
+        Assert.Equal(2, (await ctx.MessagesAsync()).Count);
     }
 
     [Theory]
@@ -397,20 +325,5 @@ public class HandleChatMessageUseCaseTests
                 "MarcarConsulta", "RemarcarConsulta"
             },
             names);
-    }
-
-    // Devolve uma sequência antiga, como se outra requisição tivesse gravado no meio.
-    private sealed class StaleSequenceRepository(IConversationRepository inner) : IConversationRepository
-    {
-        public Task<Conversation?> GetByClinicAndContactAsync(Guid clinicId, Guid contactId) => inner.GetByClinicAndContactAsync(clinicId, contactId);
-        public Task<Conversation?> GetByIdAsync(Guid conversationId) => inner.GetByIdAsync(conversationId);
-        public Task<IReadOnlyList<ConversationMessage>> ListRecentMessagesAsync(Guid conversationId, int count) => inner.ListRecentMessagesAsync(conversationId, count);
-        public Task<int> GetLastSequenceAsync(Guid conversationId) => Task.FromResult(0);
-        public Task<ConversationMessage?> GetByExternalIdAsync(Guid conversationId, string externalMessageId) => inner.GetByExternalIdAsync(conversationId, externalMessageId);
-        public Task<ConversationMessage?> GetBySequenceAsync(Guid conversationId, int sequence) => inner.GetBySequenceAsync(conversationId, sequence);
-        public Task<IReadOnlyList<Conversation>> ListWithHumanAsync(Guid clinicId) => inner.ListWithHumanAsync(clinicId);
-        public Task AddAsync(Conversation conversation) => inner.AddAsync(conversation);
-        public Task AddMessageAsync(ConversationMessage message) => inner.AddMessageAsync(message);
-        public Task SaveChangesAsync() => inner.SaveChangesAsync();
     }
 }

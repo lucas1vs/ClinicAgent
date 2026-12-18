@@ -96,6 +96,8 @@ A IA passa a conversa para a clínica quando:
 
 Enquanto a conversa estiver com um humano, a IA não responde naquela conversa.
 
+Também passa para a clínica, sem depender da IA, quando o paciente pede a exclusão dos dados ou quando uma operação de agenda fica com resultado desconhecido (ver [`assistente.md`](assistente.md)). Ficam registrados o motivo, a data e hora da passagem e quem devolveu a conversa para a IA. Nesta etapa a clínica não é notificada da passagem.
+
 ## 12. Privacidade (LGPD)
 
 - Dados de saúde são sensíveis. Na primeira conversa, antes de pedir o CPF, a IA envia o aviso abaixo e só continua se o paciente aceitar. O aceite fica registrado com data e hora.
@@ -103,3 +105,4 @@ Enquanto a conversa estiver com um humano, a IA não responde naquela conversa.
   > Para agendar, vou precisar do seu nome, CPF e e-mail. Esses dados são usados só para identificar você e organizar seus atendimentos na {nome da clínica}, e ficam guardados com segurança. Você pode pedir a qualquer momento para ver, corrigir ou apagar seus dados. Podemos continuar?
 - O CPF não aparece em logs nem nas mensagens enviadas à IA.
 - Pedido de exclusão de dados: a IA registra e passa para a clínica, que conclui manualmente.
+- **Etapa atual do assistente:** ele não pede CPF, nome nem e-mail (não há cadastro pelo canal), então o aviso acima ainda não é enviado; ele entra junto com o cadastro pelo canal. Como o paciente pode mandar dados por conta própria, CPF, e-mail e telefone são removidos das mensagens antes de gravar e antes de enviar à IA. O histórico de conversas é apagado depois de 180 dias sem mensagens (configurável) ou a pedido.

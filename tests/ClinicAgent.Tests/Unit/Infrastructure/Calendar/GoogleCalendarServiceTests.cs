@@ -128,6 +128,51 @@ public class GoogleCalendarServiceTests
     }
 
     [Fact]
+    public async Task CreateEvent_WithOwnId_ShouldSendId()
+    {
+        var (service, handler) = Create(ServiceAccount);
+        handler.Enqueue(HttpStatusCode.OK, """{ "id": "ca123456" }""");
+
+        var id = await service.CreateEventAsync(ProfessionalId, "agenda", new CalendarEvent(
+            "Consulta", null, From, From.AddHours(1), null, "ca123456"));
+
+        Assert.Equal("ca123456", id);
+        using var json = JsonDocument.Parse(Assert.Single(handler.Requests).Body!);
+        Assert.Equal("ca123456", json.RootElement.GetProperty("id").GetString());
+    }
+
+    [Fact]
+    public async Task CreateEvent_WhenOwnIdAlreadyExists_ShouldReturnExistingEventWithoutDuplicating()
+    {
+        var (service, handler) = Create(ServiceAccount);
+        handler.Enqueue(HttpStatusCode.Conflict, """{ "error": { "code": 409 } }""");
+        handler.Enqueue(HttpStatusCode.OK, """{ "id": "ca123456", "status": "confirmed" }""");
+
+        var id = await service.CreateEventAsync(ProfessionalId, "agenda", new CalendarEvent(
+            "Consulta", null, From, From.AddHours(1), null, "ca123456"));
+
+        Assert.Equal("ca123456", id);
+        Assert.Equal(2, handler.Requests.Count);
+        Assert.Equal(HttpMethod.Get, handler.Requests[1].Method);
+        Assert.EndsWith("/events/ca123456", handler.Requests[1].Uri.AbsolutePath);
+    }
+
+    [Fact]
+    public async Task CreateEvent_WhenOwnIdExistsButWasCancelled_ShouldRestoreIt()
+    {
+        var (service, handler) = Create(ServiceAccount);
+        handler.Enqueue(HttpStatusCode.Conflict);
+        handler.Enqueue(HttpStatusCode.OK, """{ "id": "ca123456", "status": "cancelled" }""");
+        handler.Enqueue(HttpStatusCode.OK, """{ "id": "ca123456", "status": "confirmed" }""");
+
+        await service.CreateEventAsync(ProfessionalId, "agenda", new CalendarEvent(
+            "Consulta", null, From, From.AddHours(1), null, "ca123456"));
+
+        Assert.Equal(HttpMethod.Patch, handler.Requests[2].Method);
+        Assert.Contains("\"status\":\"confirmed\"", handler.Requests[2].Body);
+    }
+
+    [Fact]
     public async Task CreateEvent_WithServiceAccount_ShouldNotInvite()
     {
         var (service, handler) = Create(ServiceAccount);

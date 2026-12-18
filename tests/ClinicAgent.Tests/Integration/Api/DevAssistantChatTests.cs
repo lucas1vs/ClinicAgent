@@ -113,7 +113,7 @@ public class DevAssistantChatTests
     }
 
     [Fact]
-    public async Task Chat_WhenModelFails_ShouldReturn503AndPersistNothing()
+    public async Task Chat_WhenModelFails_ShouldReturn503AndKeepOnlyFailedTurn()
     {
         using var factory = new ChatFactory(aiEnabled: true);
         var client = factory.CreateClient();
@@ -123,7 +123,8 @@ public class DevAssistantChatTests
         var response = await client.PostAsJsonAsync("/api/dev/chat", new { message = "Oi" });
 
         Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
-        Assert.Equal(0, await factory.QueryAsync(db => db.ConversationMessages.CountAsync()));
+        var message = await factory.QueryAsync(db => db.ConversationMessages.SingleAsync());
+        Assert.Equal(TurnStatus.Failed, message.TurnStatus);
     }
 
     [Fact]
@@ -169,10 +170,10 @@ public class DevAssistantChatTests
         var client = factory.CreateClient();
         await factory.SeedAsync();
         factory.Model
-            .CallTool("EncaminharParaClinica", new() { ["motivo"] = "pediu atendente" })
+            .CallTool("EncaminharParaClinica", new() { ["motivo"] = "pedido fora das regras" })
             .Reply("Vou chamar a equipe.");
 
-        var chat = await client.PostAsJsonAsync("/api/dev/chat", new { message = "Quero falar com uma pessoa" });
+        var chat = await client.PostAsJsonAsync("/api/dev/chat", new { message = "Posso levar meu cachorro na consulta?" });
         var chatBody = await chat.Content.ReadFromJsonAsync<JsonElement>();
         Assert.True(chatBody.GetProperty("handedOff").GetBoolean());
 
@@ -183,14 +184,52 @@ public class DevAssistantChatTests
         var list = await client.GetFromJsonAsync<JsonElement>("/api/dev/conversations/human");
         var item = Assert.Single(list.EnumerateArray());
         Assert.Equal(DemoPhone, item.GetProperty("contactPhone").GetString());
-        Assert.Equal("pediu atendente", item.GetProperty("reason").GetString());
+        Assert.Equal("pedido fora das regras", item.GetProperty("reason").GetString());
         Assert.Equal(3, item.GetProperty("lastMessages").GetArrayLength());
 
         var conversationId = chatBody.GetProperty("conversationId").GetGuid();
-        var back = await client.PostAsync($"/api/dev/conversations/{conversationId}/return-to-assistant", null);
+        var withoutName = await client.PostAsJsonAsync($"/api/dev/conversations/{conversationId}/return-to-assistant", new { returnedBy = "" });
+        Assert.Equal(HttpStatusCode.BadRequest, withoutName.StatusCode);
+
+        var back = await client.PostAsJsonAsync($"/api/dev/conversations/{conversationId}/return-to-assistant", new { returnedBy = "Recepção" });
 
         Assert.Equal(HttpStatusCode.NoContent, back.StatusCode);
-        var status = await factory.QueryAsync(db => db.Conversations.Select(c => c.Status).SingleAsync());
-        Assert.Equal(ConversationStatus.Assistant, status);
+        var conversation = await factory.QueryAsync(db => db.Conversations.SingleAsync());
+        Assert.Equal(ConversationStatus.Assistant, conversation.Status);
+        Assert.Equal("Recepção", conversation.ReturnedBy);
+        Assert.NotNull(conversation.ReturnedAt);
+        Assert.Equal("pedido fora das regras", conversation.HandoffReason);
+    }
+
+    [Fact]
+    public async Task PatientAskingForAPerson_ShouldGoToClinicWithoutCallingModel()
+    {
+        using var factory = new ChatFactory(aiEnabled: true);
+        var client = factory.CreateClient();
+        await factory.SeedAsync();
+
+        var chat = await client.PostAsJsonAsync("/api/dev/chat", new { message = "Quero falar com um atendente" });
+        var body = await chat.Content.ReadFromJsonAsync<JsonElement>();
+
+        Assert.True(body.GetProperty("handedOff").GetBoolean());
+        Assert.Empty(factory.Model.Calls);
+    }
+
+    [Fact]
+    public async Task DeleteConversation_ShouldRemoveHistory()
+    {
+        using var factory = new ChatFactory(aiEnabled: true);
+        var client = factory.CreateClient();
+        await factory.SeedAsync();
+        factory.Model.Reply("Olá!");
+        var chat = await client.PostAsJsonAsync("/api/dev/chat", new { message = "Oi" });
+        var conversationId = (await chat.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("conversationId").GetGuid();
+
+        var deleted = await client.DeleteAsync($"/api/dev/conversations/{conversationId}");
+
+        Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
+        Assert.Equal(0, await factory.QueryAsync(db => db.Conversations.CountAsync()));
+        Assert.Equal(0, await factory.QueryAsync(db => db.ConversationMessages.CountAsync()));
+        Assert.Equal(HttpStatusCode.NotFound, (await client.DeleteAsync($"/api/dev/conversations/{conversationId}")).StatusCode);
     }
 }

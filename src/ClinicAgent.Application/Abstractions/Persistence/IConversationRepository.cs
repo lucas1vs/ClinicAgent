@@ -9,14 +9,21 @@ public interface IConversationRepository
 
     Task<Conversation?> GetByIdAsync(Guid conversationId);
 
-    // Últimas mensagens da conversa, em ordem cronológica.
+    // Últimas mensagens que entram no contexto do modelo, em ordem cronológica: respostas do assistente e
+    // mensagens do paciente já respondidas ou deixadas para a clínica (turnos falhos ou em andamento ficam fora).
     Task<IReadOnlyList<ConversationMessage>> ListRecentMessagesAsync(Guid conversationId, int count);
+
+    // Últimas mensagens de qualquer tipo, para a equipe da clínica ler.
+    Task<IReadOnlyList<ConversationMessage>> ListLastMessagesAsync(Guid conversationId, int count);
 
     Task<int> GetLastSequenceAsync(Guid conversationId);
 
-    Task<ConversationMessage?> GetByExternalIdAsync(Guid conversationId, string externalMessageId);
+    Task<ConversationMessage?> GetMessageByIdAsync(Guid messageId);
 
-    Task<ConversationMessage?> GetBySequenceAsync(Guid conversationId, int sequence);
+    Task<ConversationMessage?> GetPatientMessageByExternalIdAsync(Guid conversationId, string externalMessageId);
+
+    // Resposta do assistente a uma mensagem do paciente.
+    Task<ConversationMessage?> GetReplyAsync(Guid patientMessageId);
 
     // Conversas esperando a clínica, com o contato carregado.
     Task<IReadOnlyList<Conversation>> ListWithHumanAsync(Guid clinicId);
@@ -25,6 +32,16 @@ public interface IConversationRepository
 
     Task AddMessageAsync(ConversationMessage message);
 
-    // Lança ConversationConflictException se outra gravação ocupou a mesma posição ao mesmo tempo.
+    // Apaga a conversa, as mensagens e o registro de operações (exclusão a pedido do paciente).
+    Task DeleteAsync(Conversation conversation);
+
+    // Retenção: apaga conversas com o assistente paradas desde antes de cutoffUtc. Devolve quantas.
+    Task<int> DeleteInactiveSinceAsync(DateTime cutoffUtc);
+
+    // Lança ConversationConflictException se outra gravação mexeu na mesma conversa ao mesmo tempo.
     Task SaveChangesAsync();
+
+    // Descarta alterações pendentes (depois de uma falha no meio de uma operação), para que nada seja
+    // gravado por engano numa SaveChanges seguinte.
+    void DiscardPendingChanges();
 }

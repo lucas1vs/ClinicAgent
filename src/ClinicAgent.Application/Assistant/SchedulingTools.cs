@@ -29,6 +29,10 @@ public sealed class SchedulingTools
     private readonly CancelAppointmentUseCase _cancel;
     private readonly TimeProvider _timeProvider;
 
+    // Chave de idempotência da operação em andamento. Quem define é o ToolExecutionGuard, logo antes de
+    // chamar MarcarConsulta ou RemarcarConsulta; a consulta criada guarda a chave (índice único).
+    public string? IdempotencyKey { get; set; }
+
     public SchedulingTools(
         AssistantSession session,
         IClinicRepository clinicRepository,
@@ -148,7 +152,7 @@ public sealed class SchedulingTools
             var timeZone = await GetClinicTimeZoneAsync();
 
             var appointment = await _book.ExecuteAsync(new BookAppointmentCommand(
-                patientId, _session.ContactId, professionalId, serviceId, ToUtc(inicio, timeZone)));
+                patientId, _session.ContactId, professionalId, serviceId, ToUtc(inicio, timeZone), IdempotencyKey));
 
             return ToInfo(appointment, timeZone);
         });
@@ -172,7 +176,7 @@ public sealed class SchedulingTools
         {
             var timeZone = await GetClinicTimeZoneAsync();
             await EnsureAppointmentOfClinicAsync(appointmentId);
-            var appointment = await _reschedule.ExecuteAsync(appointmentId, _session.ContactId, ToUtc(novoInicio, timeZone));
+            var appointment = await _reschedule.ExecuteAsync(appointmentId, _session.ContactId, ToUtc(novoInicio, timeZone), IdempotencyKey);
             return ToInfo(appointment, timeZone);
         });
 
@@ -237,11 +241,11 @@ public sealed class SchedulingTools
     private static DateTime ToUtc(DateTime local, TimeZoneInfo timeZone) =>
         TimeZoneInfo.ConvertTimeToUtc(DateTime.SpecifyKind(local, DateTimeKind.Unspecified), timeZone);
 
-    private static string FormatLocal(DateTime utc, TimeZoneInfo timeZone) =>
+    internal static string FormatLocal(DateTime utc, TimeZoneInfo timeZone) =>
         TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(utc, DateTimeKind.Utc), timeZone)
             .ToString(DateTimeFormat, CultureInfo.InvariantCulture);
 
-    private static AppointmentInfo ToInfo(Appointment appointment, TimeZoneInfo timeZone) =>
+    internal static AppointmentInfo ToInfo(Appointment appointment, TimeZoneInfo timeZone) =>
         new(appointment.AppointmentId,
             appointment.Status.ToString(),
             FormatLocal(appointment.StartAt, timeZone),

@@ -4,7 +4,8 @@ using ClinicAgent.Domain.Entities;
 namespace ClinicAgent.Application.Assistant;
 
 // Ferramenta que passa a conversa para a clínica (regras, seção 11). Só altera a conversa em memória;
-// quem grava é o HandleChatMessageUseCase, junto com as mensagens.
+// quem grava é o HandleChatMessageUseCase, junto com as mensagens. Depois dela, o ToolExecutionGuard
+// recusa qualquer outra ferramenta e a resposta ao paciente é o texto fixo de encaminhamento.
 public sealed class HandoffTool
 {
     private readonly Conversation _conversation;
@@ -17,6 +18,7 @@ public sealed class HandoffTool
     }
 
     public bool HandedOff { get; private set; }
+    public string? Reason { get; private set; }
 
     [Description("Passa a conversa para a equipe da clínica. Depois disso o assistente não responde mais " +
                  "nesta conversa até a clínica devolver.")]
@@ -24,11 +26,9 @@ public sealed class HandoffTool
         [Description("Motivo curto, por exemplo: pediu atendente, reclamação, sintoma grave, exceção às regras.")]
         string motivo)
     {
-        _conversation.HandOffToHuman(
-            string.IsNullOrWhiteSpace(motivo) ? "Sem motivo informado" : motivo,
-            _timeProvider.GetUtcNow().UtcDateTime);
-
+        Reason = string.IsNullOrWhiteSpace(motivo) ? "Sem motivo informado" : motivo;
+        _conversation.HandOffToHuman(Reason, _timeProvider.GetUtcNow().UtcDateTime);
         HandedOff = true;
-        return "Conversa encaminhada para a clínica. Avise o paciente que a equipe vai responder por aqui.";
+        return "Conversa encaminhada para a clínica. Não chame mais nenhuma ferramenta.";
     }
 }

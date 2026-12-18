@@ -60,6 +60,9 @@ public static class DependencyInjection
         services.AddScoped<AssistantSessionResolver>();
         // HandleChatMessageUseCase depende do IChatClient e só é registrado com a IA ligada (Infrastructure, AddAi).
         services.AddScoped<ReturnConversationToAssistantUseCase>();
+        services.AddScoped<DeleteConversationUseCase>();
+        services.AddScoped<PurgeConversationHistoryUseCase>();
+        services.AddScoped<ToolExecutionReconciler>();
 
         // Rotinas automáticas
         services.AddScoped<ExpireHoldsUseCase>();

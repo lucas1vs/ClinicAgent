@@ -8,7 +8,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace ClinicAgent.Infrastructure.Persistence.Repositories;
 
-public class ConversationRepository : IConversationRepository
+public class ConversationRepository : IConversationRepository, IToolExecutionRepository
 {
     private readonly AppDbContext _context;
 
@@ -23,14 +23,25 @@ public class ConversationRepository : IConversationRepository
     public async Task<Conversation?> GetByIdAsync(Guid conversationId) =>
         await _context.Conversations.FirstOrDefaultAsync(c => c.ConversationId == conversationId);
 
-    public async Task<IReadOnlyList<ConversationMessage>> ListRecentMessagesAsync(Guid conversationId, int count)
+    public async Task<IReadOnlyList<ConversationMessage>> ListRecentMessagesAsync(Guid conversationId, int count) =>
+        await ListLastAsync(
+            _context.ConversationMessages.Where(m =>
+                m.ConversationId == conversationId &&
+                (m.Role == MessageRole.Assistant ||
+                 m.TurnStatus == TurnStatus.Answered ||
+                 m.TurnStatus == TurnStatus.ForClinic)),
+            count);
+
+    public async Task<IReadOnlyList<ConversationMessage>> ListLastMessagesAsync(Guid conversationId, int count) =>
+        await ListLastAsync(_context.ConversationMessages.Where(m => m.ConversationId == conversationId), count);
+
+    private static async Task<IReadOnlyList<ConversationMessage>> ListLastAsync(IQueryable<ConversationMessage> query, int count)
     {
         if (count <= 0)
             return [];
 
-        var recent = await _context.ConversationMessages
+        var recent = await query
             .AsNoTracking()
-            .Where(m => m.ConversationId == conversationId)
             .OrderByDescending(m => m.Sequence)
             .Take(count)
             .ToListAsync();
@@ -44,15 +55,19 @@ public class ConversationRepository : IConversationRepository
             .Where(m => m.ConversationId == conversationId)
             .MaxAsync(m => (int?)m.Sequence) ?? 0;
 
-    public async Task<ConversationMessage?> GetByExternalIdAsync(Guid conversationId, string externalMessageId) =>
-        await _context.ConversationMessages
-            .AsNoTracking()
-            .FirstOrDefaultAsync(m => m.ConversationId == conversationId && m.ExternalMessageId == externalMessageId);
+    public async Task<ConversationMessage?> GetMessageByIdAsync(Guid messageId) =>
+        await _context.ConversationMessages.FirstOrDefaultAsync(m => m.MessageId == messageId);
 
-    public async Task<ConversationMessage?> GetBySequenceAsync(Guid conversationId, int sequence) =>
+    public async Task<ConversationMessage?> GetPatientMessageByExternalIdAsync(Guid conversationId, string externalMessageId) =>
+        await _context.ConversationMessages.FirstOrDefaultAsync(m =>
+            m.ConversationId == conversationId &&
+            m.ExternalMessageId == externalMessageId &&
+            m.Role == MessageRole.Patient);
+
+    public async Task<ConversationMessage?> GetReplyAsync(Guid patientMessageId) =>
         await _context.ConversationMessages
             .AsNoTracking()
-            .FirstOrDefaultAsync(m => m.ConversationId == conversationId && m.Sequence == sequence);
+            .FirstOrDefaultAsync(m => m.ReplyToMessageId == patientMessageId);
 
     public async Task<IReadOnlyList<Conversation>> ListWithHumanAsync(Guid clinicId) =>
         await _context.Conversations
@@ -68,18 +83,69 @@ public class ConversationRepository : IConversationRepository
     public async Task AddMessageAsync(ConversationMessage message) =>
         await _context.ConversationMessages.AddAsync(message);
 
+    public async Task DeleteAsync(Conversation conversation)
+    {
+        await _context.ToolExecutions.Where(t => t.ConversationId == conversation.ConversationId).ExecuteDeleteAsync();
+        await _context.ConversationMessages.Where(m => m.ConversationId == conversation.ConversationId).ExecuteDeleteAsync();
+        await _context.Conversations.Where(c => c.ConversationId == conversation.ConversationId).ExecuteDeleteAsync();
+        _context.Entry(conversation).State = EntityState.Detached;
+    }
+
+    public async Task<int> DeleteInactiveSinceAsync(DateTime cutoffUtc)
+    {
+        // Conversas com a clínica ou com turno em andamento ficam até voltarem ao normal.
+        var ids = _context.Conversations
+            .Where(c => c.LastMessageAt < cutoffUtc &&
+                        c.Status == ConversationStatus.Assistant &&
+                        c.ProcessingMessageId == null)
+            .Select(c => c.ConversationId);
+
+        await using var transaction = await _context.Database.BeginTransactionAsync();
+        await _context.ToolExecutions.Where(t => ids.Contains(t.ConversationId)).ExecuteDeleteAsync();
+        await _context.ConversationMessages.Where(m => ids.Contains(m.ConversationId)).ExecuteDeleteAsync();
+        var deleted = await _context.Conversations.Where(c => ids.Contains(c.ConversationId)).ExecuteDeleteAsync();
+        await transaction.CommitAsync();
+
+        return deleted;
+    }
+
+    public async Task<ToolExecution?> GetByKeyAsync(string idempotencyKey) =>
+        await _context.ToolExecutions.FirstOrDefaultAsync(t => t.IdempotencyKey == idempotencyKey);
+
+    public async Task<IReadOnlyList<ToolExecution>> ListByPatientMessageAsync(Guid patientMessageId) =>
+        await _context.ToolExecutions
+            .Where(t => t.PatientMessageId == patientMessageId)
+            .OrderBy(t => t.StartedAt)
+            .ToListAsync();
+
+    public async Task<IReadOnlyList<ToolExecution>> ListStartedAsync(Guid conversationId) =>
+        await _context.ToolExecutions
+            .Where(t => t.ConversationId == conversationId && t.Status == ToolExecutionStatus.Started)
+            .OrderBy(t => t.StartedAt)
+            .ToListAsync();
+
+    public async Task AddAsync(ToolExecution execution) =>
+        await _context.ToolExecutions.AddAsync(execution);
+
     public async Task SaveChangesAsync()
     {
         try
         {
             await _context.SaveChangesAsync();
         }
+        catch (DbUpdateConcurrencyException ex)
+        {
+            // Outra requisição alterou a conversa depois que esta a leu.
+            throw new ConversationConflictException(ex);
+        }
         catch (DbUpdateException ex) when (IsUniqueViolation(ex))
         {
-            // Duas mensagens da mesma conversa (ou a primeira mensagem duas vezes) ao mesmo tempo.
+            // Duas mensagens ou operações iguais ao mesmo tempo.
             throw new ConversationConflictException(ex);
         }
     }
+
+    public void DiscardPendingChanges() => _context.ChangeTracker.Clear();
 
     // SQL Server: 2601/2627. SQLite (testes): "UNIQUE constraint failed".
     private static bool IsUniqueViolation(DbUpdateException ex) =>

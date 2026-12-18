@@ -2,7 +2,7 @@
 
 Automação do agendamento e do gerenciamento de consultas em clínicas e consultórios, pelo WhatsApp, usando inteligência artificial.
 
-> 🚧 **Projeto em desenvolvimento.** O backend de agendamento está pronto e testado: regras da agenda, cadastro de pacientes com confirmação de e-mail e integração com o Google Agenda. As ferramentas que a IA vai usar já existem; o agente conversacional (IA local com Ollama) está em construção. O WhatsApp entra quando houver uma clínica contratante.
+> 🚧 **Projeto em desenvolvimento.** O backend de agendamento está pronto e testado: regras da agenda, cadastro de pacientes com confirmação de e-mail e integração com o Google Agenda. O agente conversacional (IA local com Ollama) já funciona por uma rota de demonstração, só em ambiente de desenvolvimento. A interface de chat e o WhatsApp ainda não existem; o WhatsApp entra quando houver uma clínica contratante.
 
 ## Ideia do projeto
 
@@ -19,13 +19,14 @@ Essa separação é proposital: a IA entende a linguagem, e as regras ficam em c
 
 | Pronto | Em construção | Roadmap |
 |--------|---------------|---------|
-| Regras de agendamento: reserva de 30 min, confirmação, remarcação, cancelamento, antecedência mínima de 5 h, máxima de 30 dias, prazo de 4 h para alterar, 2 remarcações por dia | Ferramentas do assistente de IA (`SchedulingTools`): prontas e testadas, ainda sem o agente que as chama | Agente conversacional com IA local (Ollama, via Microsoft.Extensions.AI) |
-| Bloqueios de agenda pela clínica, com cancelamento das consultas do período | | Interface de chat para demonstração |
+| Regras de agendamento: reserva de 30 min, confirmação, remarcação, cancelamento, antecedência mínima de 5 h, máxima de 30 dias, prazo de 4 h para alterar, 2 remarcações por dia | Agente conversacional com IA local (Ollama, via Microsoft.Extensions.AI): funciona pela rota de demonstração `POST /api/dev/chat`, só em Development | Interface de chat para demonstração |
+| Bloqueios de agenda pela clínica, com cancelamento das consultas do período | | Notificação à clínica quando a conversa é encaminhada |
 | Cadastro de paciente com confirmação de e-mail (OTP), dependentes menores, autorização de contatos | | Envio real de lembretes e avisos ao paciente (hoje vão para o log) |
 | CPF protegido (HMAC para busca, AES-GCM para guardar) | | Integração com o WhatsApp (Meta), quando houver clínica contratante |
 | Google Agenda por profissional (OAuth): horários ocupados, evento ao confirmar, ajuste ao remarcar e cancelar | | |
 | Rotinas automáticas: expiração de reservas, lembretes e sincronização com o Google | | |
-| Docker Compose (API + SQL Server) e 240 testes automatizados | | |
+| Histórico de conversas no SQL Server, com operações idempotentes e passagem para atendimento humano | | |
+| Docker Compose (API + SQL Server; Ollama opcional) e 345 testes automatizados (1 depende do Ollama e fica desligado por padrão) | | |
 
 ## Destaques técnicos
 
@@ -34,6 +35,9 @@ Essa separação é proposital: a IA entende a linguagem, e as regras ficam em c
 - **Disponibilidade real.** Horário livre = expediente do profissional, menos bloqueios, menos consultas ativas, menos eventos do Google Agenda. Se o Google ficar fora do ar, marcar falha com 503 em vez de arriscar marcação dupla.
 - **Dados sensíveis.** CPF guardado com AES-GCM e buscado por HMAC; código de verificação do e-mail com validade, limite de tentativas e de reenvios; acesso de cada profissional ao Google Agenda guardado criptografado.
 - **Ferramentas para a IA (tool calling).** `Application/Assistant/SchedulingTools` expõe as ações de agendamento como métodos com descrição para o LLM. Cada ferramenta só chama um caso de uso existente; a identidade de quem conversa (`AssistantSession`, com clínica e contato) vem do servidor, nunca do LLM, e os ids que o LLM envia são conferidos contra a clínica da sessão.
+- **Agente com histórico persistente.** `HandleChatMessageUseCase` monta o contexto (prompt + últimas mensagens do SQL Server), oferece as ferramentas via `ChatOptions.Tools` e deixa o loop de tool calling com o `FunctionInvokingChatClient`. Cada mensagem é um turno com controle de concorrência; o mesmo `messageId` não é processado duas vezes.
+- **Operações idempotentes.** Marcar, confirmar, remarcar e cancelar ganham um registro `Started` antes de executar, com chave de idempotência única. Se o resultado ficar desconhecido (queda no meio), o código verifica o estado real no banco em vez de repetir; o evento do Google Agenda tem id derivado da consulta. Detalhes em [`docs/assistente.md`](docs/assistente.md).
+- **Segurança no código, não só no prompt.** CPF, e-mail e telefone são removidos antes de gravar e antes do modelo; pedidos de atendente, urgências, reclamações e exclusão de dados vão para a clínica sem passar pelo modelo; com a conversa na clínica, nenhuma ferramenta roda.
 - **Testes.** Domínio, casos de uso, infraestrutura (persistência com SQLite em memória) e integração da API com `WebApplicationFactory`.
 
 ## Autorização de contatos vinculados ao paciente
@@ -79,7 +83,7 @@ ClinicAgent/
 │   └── ClinicAgent.API/             Endpoints, configuração e injeção de dependência
 ├── tests/
 │   └── ClinicAgent.Tests/           Testes automatizados (xUnit)
-├── docs/regras-de-negocio.md
+├── docs/                        regras-de-negocio.md e assistente.md
 ├── docker-compose.yml
 └── ClinicAgent.sln
 ```
@@ -87,20 +91,22 @@ ClinicAgent/
 | Projeto | Responsabilidade |
 |---------|------------------|
 | `ClinicAgent.Domain` | `Entities/`, `Enums/`, `ValueObjects/` (CPF) e `Policies/` (regras da agenda). As regras de transição de estado ficam dentro das entidades. |
-| `ClinicAgent.Application` | `UseCases/<Funcionalidade>`, `Validators/`, `Services/Scheduling` (disponibilidade), `Abstractions/Persistence` (repositórios), `Abstractions/Services` (agenda, e-mail, CPF, notificações) e `Assistant/` (ferramentas do assistente de IA). |
+| `ClinicAgent.Application` | `UseCases/<Funcionalidade>`, `Validators/`, `Services/Scheduling` (disponibilidade), `Abstractions/Persistence` (repositórios), `Abstractions/Services` (agenda, e-mail, CPF, notificações) e `Assistant/` (agente, ferramentas, idempotência e dados pessoais). |
 | `ClinicAgent.Infrastructure` | `Persistence/` (contexto, configurações, migrations e repositórios), `Services/Calendar`, `Services/Email`, `Services/Security`, `Services/Notifications` e `BackgroundJobs/`. |
 | `ClinicAgent.API` | `Controllers/`, `DTOs/<Funcionalidade>`, tratamento de erros e `Program.cs`. |
 | `ClinicAgent.Tests` | `Unit/Domain`, `Unit/Application`, `Unit/Infrastructure` (SQLite em memória) e `Integration/Api`. |
 
 ### Entidades principais
 
-`Clinic`, `Service`, `Professional`, `WorkingHours`, `ScheduleBlock`, `Patient`, `Contact`, `PatientContactAuthorization`, `EmailVerification`, `Appointment` e `GoogleCalendarConnection`.
+`Clinic`, `Service`, `Professional`, `WorkingHours`, `ScheduleBlock`, `Patient`, `Contact`, `PatientContactAuthorization`, `EmailVerification`, `Appointment`, `GoogleCalendarConnection`, `Conversation`, `ConversationMessage` e `ToolExecution`.
 
 ### Limitações conhecidas
 
 - **A API ainda não tem autenticação.** As rotas recebem os ids (inclusive o do contato) no corpo da requisição. Ela serve para desenvolvimento e demonstração, não para uso em produção.
 - **Lembretes e avisos ao paciente ainda não são enviados:** a rotina gera o lembrete e o registra no log, até existir um canal (WhatsApp).
-- **O agente de IA ainda não existe:** as ferramentas estão prontas e testadas, mas nenhuma rota conversa com um LLM.
+- **O agente só roda pela rota de demonstração** (`/api/dev/chat`, só em Development, sempre com o contato de demonstração da configuração). Não há rota pública de chat enquanto a API não tiver autenticação.
+- **Encaminhamento para a clínica sem aviso:** a conversa muda de estado, mas ninguém é notificado; a equipe vê pela rota `/api/dev/conversations/human`.
+- Outras limitações do agente (filtro de dados pessoais por padrões, orientação de saúde não auditada no texto do modelo, evento órfão no Google) estão em [`docs/assistente.md`](docs/assistente.md#limitações-conhecidas).
 
 ## Como executar
 
@@ -225,6 +231,34 @@ http://localhost:8080/swagger.
 
 Essa rota só existe em desenvolvimento. Sem a senha de app, o código do cadastro aparece no log.
 
+## Testar o assistente de IA (Ollama)
+
+O agente fica **desligado por padrão** e o Docker principal funciona sem Ollama. Para testar localmente:
+
+1. Instale o [Ollama](https://ollama.com), baixe um modelo com suporte a ferramentas (ex.: `ollama pull qwen2.5:7b`) e confira o nome com `ollama list`.
+2. Cadastre a clínica (`POST /api/clinics`), um serviço, um profissional com expediente e um paciente com telefone (`POST /api/patients/register`, confirmando o e-mail).
+3. Ligue a IA e aponte o assistente para a clínica e o telefone do paciente, com user-secrets no projeto `ClinicAgent.API`:
+
+   ```bash
+   dotnet user-secrets set "Ai:Enabled" "true"
+   dotnet user-secrets set "Ai:Model" "qwen2.5:7b"
+   dotnet user-secrets set "Assistant:ClinicId" "<id da clínica>"
+   dotnet user-secrets set "Assistant:DemoContactPhone" "<telefone do paciente>"
+   ```
+
+   No Docker: preencha `AI_MODEL`, `ASSISTANT_CLINIC_ID` e `ASSISTANT_DEMO_PHONE` no `.env` e rode `docker compose -f docker-compose.yml -f docker-compose.ollama.yml up -d --build`.
+4. Converse (no cmd do Windows; pelo Visual Studio, troque 8080 pela porta do perfil):
+
+   ```bash
+   curl -X POST http://localhost:8080/api/dev/chat -H "Content-Type: application/json" -d "{\"message\":\"Quais serviços vocês têm?\",\"messageId\":\"m1\"}"
+   ```
+
+   A resposta traz `conversationId`, `status` (`Assistant` ou `Human`), `reply`, `handedOff` e `duplicate`.
+
+Outras rotas de demonstração: `GET /api/dev/conversations/human` (conversas esperando a clínica), `POST /api/dev/conversations/{id}/return-to-assistant` com `{"returnedBy":"Nome"}` e `DELETE /api/dev/conversations/{id}` (exclusão do histórico).
+
+Configuração (`Assistant`): `MaxHistoryMessages` (20), `MaxPatientMessageLength` (1000), `ModelTimeoutSeconds` (240), `TurnLeaseSeconds` (300) e `HistoryRetentionDays` (180; 0 desliga). Como o agente trata histórico, falhas e dados pessoais: [`docs/assistente.md`](docs/assistente.md).
+
 ## Configurar o Google Agenda
 
 O sistema lê os horários ocupados da agenda do profissional e cria um evento para cada consulta confirmada
@@ -293,7 +327,7 @@ mas confirmar e cancelar continuam funcionando e o evento é ajustado depois.
 - [x] Rotinas automáticas (expiração de reservas, lembretes, sincronização)
 - [x] Docker Compose
 - [x] Ferramentas de agendamento para o assistente de IA (tool calling)
-- [ ] Agente conversacional com IA local (Ollama, via Microsoft.Extensions.AI)
+- [x] Agente conversacional com IA local (Ollama, via Microsoft.Extensions.AI), com histórico no SQL Server (rota de demonstração)
 - [ ] Interface de chat para demonstração
 - [ ] Integração com o WhatsApp (Meta)
 

@@ -44,7 +44,8 @@ public class RescheduleAppointmentUseCase
     public async Task<Appointment> ExecuteAsync(
         Guid appointmentId,
         Guid contactId,
-        DateTime newStartUtc)
+        DateTime newStartUtc,
+        string? idempotencyKey = null)
     {
         if (newStartUtc.Kind != DateTimeKind.Utc)
             throw new ArgumentException("O horário deve estar em UTC.");
@@ -95,6 +96,9 @@ public class RescheduleAppointmentUseCase
             nowUtc);
 
         next.SetRescheduledFrom(current);
+
+        if (idempotencyKey is not null)
+            next.SetIdempotencyKey(idempotencyKey);
         next.Confirm();
 
         await _calendarSync.AddEventAsync(next, professional, service, patient);
