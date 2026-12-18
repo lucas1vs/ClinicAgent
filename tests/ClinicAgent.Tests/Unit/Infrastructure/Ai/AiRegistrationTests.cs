@@ -11,6 +11,7 @@ public class AiRegistrationTests
 {
     private static Dictionary<string, string?> ValidSettings() => new()
     {
+        ["Ai:Enabled"] = "true",
         ["Ai:Provider"] = "Ollama",
         ["Ai:Endpoint"] = "http://localhost:11434",
         ["Ai:Model"] = "modelo-de-teste"
@@ -73,6 +74,32 @@ public class AiRegistrationTests
     }
 
     [Fact]
+    public void Disabled_ShouldNotRegisterChatClientNorValidate()
+    {
+        // Valores inválidos de propósito: desligada, a seção não é validada.
+        using var provider = Build(new()
+        {
+            ["Ai:Enabled"] = "false",
+            ["Ai:Provider"] = "OpenAI",
+            ["Ai:Endpoint"] = "nao e uma url",
+            ["Ai:Model"] = "",
+            ["Ai:MaxToolIterations"] = "0"
+        });
+
+        Assert.Null(provider.GetService<IChatClient>());
+    }
+
+    [Fact]
+    public void WithoutEnabled_ShouldBeDisabled()
+    {
+        var settings = ValidSettings();
+        settings.Remove("Ai:Enabled");
+        using var provider = Build(settings);
+
+        Assert.Null(provider.GetService<IChatClient>());
+    }
+
+    [Fact]
     public void WithoutAiSection_ShouldNotRegisterChatClient()
     {
         using var provider = Build([]);
@@ -106,6 +133,7 @@ public class AiRegistrationTests
     {
         var exception = Assert.Throws<InvalidOperationException>(() => Register(new()
         {
+            ["Ai:Enabled"] = "true",
             ["Ai:Provider"] = "OpenAI",
             ["Ai:MaxToolIterations"] = "0"
         }));

@@ -87,7 +87,7 @@ public static class DependencyInjection
             services.AddScoped<ICalendarService, NullCalendarService>();
         }
 
-        // IA (Ollama) só quando a seção "Ai" existe; configuração inválida impede a API de subir.
+        // IA (Ollama) só com Ai:Enabled = true; aí a configuração inválida impede a API de subir.
         AddAi(services, configuration);
 
         // Notifications (WhatsApp entra por último)
@@ -112,12 +112,12 @@ public static class DependencyInjection
     // sessão serão passadas em ChatOptions.Tools a cada chamada, nunca registradas aqui.
     private static void AddAi(IServiceCollection services, IConfiguration configuration)
     {
-        var section = configuration.GetSection(AiOptions.SectionName);
+        var aiOptions = configuration.GetSection(AiOptions.SectionName).Get<AiOptions>() ?? new AiOptions();
 
-        if (!section.Exists())
+        // Desligada: a API sobe sem Ollama e sem validar o resto da seção.
+        if (!aiOptions.Enabled)
             return;
 
-        var aiOptions = section.Get<AiOptions>() ?? new AiOptions();
         aiOptions.Validate();
 
         services.AddSingleton(aiOptions);

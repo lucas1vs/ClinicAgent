@@ -1,11 +1,13 @@
 namespace ClinicAgent.Infrastructure.Services.Ai;
 
 // Configuração do modelo de IA (seção "Ai").
+// - Enabled: liga a IA. Desligada (padrão), nada é validado nem registrado e a API sobe sem Ollama.
 // - Provider: só "Ollama" por enquanto (IA local e gratuita).
 // - Model: nome de um modelo instalado no Ollama (veja com "ollama list").
 // - Endpoint: endereço do Ollama, normalmente http://localhost:11434.
 // - MaxToolIterations: quantas rodadas de ferramentas o modelo pode fazer numa mesma mensagem.
-// Sem a seção "Ai" a IA fica desligada; com ela, qualquer valor inválido impede a API de subir.
+// Com Enabled = true, qualquer valor inválido impede a API de subir.
+// Nada aqui conversa com o Ollama: ele só é chamado quando a IA for usada.
 public sealed class AiOptions
 {
     public const string SectionName = "Ai";
@@ -13,6 +15,8 @@ public sealed class AiOptions
     public const string OllamaProvider = "Ollama";
 
     public const int DefaultMaxToolIterations = 5;
+
+    public bool Enabled { get; set; }
 
     public string Provider { get; set; } = OllamaProvider;
 
