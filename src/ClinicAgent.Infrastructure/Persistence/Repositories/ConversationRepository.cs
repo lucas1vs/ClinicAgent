@@ -99,12 +99,12 @@ public class ConversationRepository : IConversationRepository, IToolExecutionRep
     }
 
     // Retenção para qualquer status (com o assistente ou com a clínica): conta a partir da última mensagem.
-    // Um turno em andamento atualiza LastMessageAt ao começar, então nunca é apagado no meio.
+    // Conversa com turno em andamento (ProcessingMessageId preenchido) nunca é apagada, por mais antigo
+    // que seja o turno: ele é verificado e fechado na próxima mensagem da conversa.
     public async Task<int> DeleteInactiveSinceAsync(DateTime cutoffUtc)
     {
         var ids = _context.Conversations
-            .Where(c => c.LastMessageAt < cutoffUtc &&
-                        (c.ProcessingStartedAt == null || c.ProcessingStartedAt < cutoffUtc))
+            .Where(c => c.LastMessageAt < cutoffUtc && c.ProcessingMessageId == null)
             .Select(c => c.ConversationId);
 
         return await InTransactionAsync(async () =>

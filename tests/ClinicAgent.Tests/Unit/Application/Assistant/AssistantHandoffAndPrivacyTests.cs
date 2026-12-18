@@ -227,6 +227,29 @@ public class AssistantHandoffAndPrivacyTests
     }
 
     [Fact]
+    public async Task Retention_ShouldNeverDeleteConversationWithTurnInProgress_EvenIfVeryOld()
+    {
+        await using var ctx = await AssistantTestContext.CreateAsync();
+        ctx.Options.HistoryRetentionDays = 180;
+        var s = ctx.Scheduling;
+        var now = s.Time.GetUtcNow().UtcDateTime;
+
+        // Turno que ficou em Processing (a requisição caiu) e nunca mais foi retomado.
+        var conversation = new Conversation(s.Clinic.ClinicId, s.Contact.ContactId, now);
+        var turn = new ConversationMessage(conversation.ConversationId, 1, MessageRole.Patient, "Marca terça às 9h", now);
+        conversation.StartProcessing(turn.MessageId, now);
+        s.Context.AddRange(conversation, turn);
+        await s.Context.SaveChangesAsync();
+
+        s.Time.Advance(TimeSpan.FromDays(400));
+
+        Assert.Equal(0, await Purge(ctx).ExecuteAsync());
+        var stored = await ctx.ConversationAsync();
+        Assert.Equal(turn.MessageId, stored.ProcessingMessageId);
+        Assert.Equal(TurnStatus.Processing, Assert.Single(await ctx.MessagesAsync()).TurnStatus);
+    }
+
+    [Fact]
     public async Task Retention_ShouldBeAtomic_WhenAStepFails()
     {
         await using var ctx = await AssistantTestContext.CreateAsync();

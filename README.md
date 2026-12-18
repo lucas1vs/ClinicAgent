@@ -26,7 +26,7 @@ Essa separação é proposital: a IA entende a linguagem, e as regras ficam em c
 | Google Agenda por profissional (OAuth): horários ocupados, evento ao confirmar, ajuste ao remarcar e cancelar | | |
 | Rotinas automáticas: expiração de reservas, lembretes e sincronização com o Google | | |
 | Histórico de conversas no SQL Server, com operações idempotentes e passagem para atendimento humano | | |
-| Docker Compose (API + SQL Server; Ollama opcional) e 352 testes automatizados (1 depende do Ollama e fica desligado por padrão) | | |
+| Docker Compose (API + SQL Server; Ollama opcional) e 353 testes automatizados (1 depende do Ollama e fica desligado por padrão) | | |
 
 ## Destaques técnicos
 
