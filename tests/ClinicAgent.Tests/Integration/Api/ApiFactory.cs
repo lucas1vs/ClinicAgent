@@ -59,7 +59,14 @@ public class ApiFactory : WebApplicationFactory<Program>
 }
 
 // Mesma API, mas em ambiente de desenvolvimento (libera as rotas de diagnóstico).
+// O appsettings.Development.json deixa Ai:Model vazio para cada dev preencher; aqui vai um nome de teste.
 public sealed class DevelopmentApiFactory : ApiFactory
 {
     protected override string EnvironmentName => "Development";
+
+    protected override void ConfigureWebHost(IWebHostBuilder builder)
+    {
+        base.ConfigureWebHost(builder);
+        builder.UseSetting("Ai:Model", "modelo-de-teste");
+    }
 }

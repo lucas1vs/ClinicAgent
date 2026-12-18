@@ -3,13 +3,16 @@ using ClinicAgent.Application.Abstractions.Services;
 using ClinicAgent.Infrastructure.BackgroundJobs;
 using ClinicAgent.Infrastructure.Persistence.Context;
 using ClinicAgent.Infrastructure.Persistence.Repositories;
+using ClinicAgent.Infrastructure.Services.Ai;
 using ClinicAgent.Infrastructure.Services.Calendar;
 using ClinicAgent.Infrastructure.Services.Email;
 using ClinicAgent.Infrastructure.Services.Notifications;
 using ClinicAgent.Infrastructure.Services.Security;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using OllamaSharp;
 
 namespace ClinicAgent.Infrastructure;
 
@@ -84,6 +87,9 @@ public static class DependencyInjection
             services.AddScoped<ICalendarService, NullCalendarService>();
         }
 
+        // IA (Ollama) só quando a seção "Ai" existe; configuração inválida impede a API de subir.
+        AddAi(services, configuration);
+
         // Notifications (WhatsApp entra por último)
         services.AddScoped<IPatientNotificationService, LoggingPatientNotificationService>();
 
@@ -99,6 +105,31 @@ public static class DependencyInjection
         }
 
         return services;
+    }
+
+    // Registra o IChatClient: Ollama por baixo e invocação de ferramentas por cima.
+    // O cliente não guarda estado de conversa e é compartilhado (singleton). As ferramentas de cada
+    // sessão serão passadas em ChatOptions.Tools a cada chamada, nunca registradas aqui.
+    private static void AddAi(IServiceCollection services, IConfiguration configuration)
+    {
+        var section = configuration.GetSection(AiOptions.SectionName);
+
+        if (!section.Exists())
+            return;
+
+        var aiOptions = section.Get<AiOptions>() ?? new AiOptions();
+        aiOptions.Validate();
+
+        services.AddSingleton(aiOptions);
+
+        services
+            .AddChatClient(_ => new OllamaApiClient(aiOptions.EndpointUri, aiOptions.Model!))
+            .UseFunctionInvocation(configure: client =>
+            {
+                client.MaximumIterationsPerRequest = aiOptions.MaxToolIterations;
+                client.IncludeDetailedErrors = false;
+                client.AllowConcurrentInvocation = false;
+            });
     }
 
     private static string RequireSetting(IConfiguration configuration, string key) =>
