@@ -27,7 +27,7 @@ Essa separação é proposital: a IA entende a linguagem, e as regras ficam em c
 | Rotinas automáticas: expiração de reservas, lembretes e sincronização com o Google | | |
 | Histórico de conversas no SQL Server, com operações idempotentes e passagem para atendimento humano | | |
 | Login da equipe (JWT com renovação e revogação), papéis de administrador e recepcionista e isolamento dos dados por clínica | | |
-| Docker Compose (API + SQL Server; Ollama opcional) e 401 testes automatizados (1 depende do Ollama e fica desligado por padrão) | | |
+| Docker Compose (API + SQL Server; Ollama opcional) e 416 testes automatizados (1 depende do Ollama e 8 de um SQL Server real; os 8 rodam no CI) | | |
 
 ## Destaques técnicos
 
@@ -40,7 +40,8 @@ Essa separação é proposital: a IA entende a linguagem, e as regras ficam em c
 - **Agente com histórico persistente.** `HandleChatMessageUseCase` monta o contexto (prompt + últimas mensagens do SQL Server), oferece as ferramentas via `ChatOptions.Tools` e deixa o loop de tool calling com o `FunctionInvokingChatClient`. Cada mensagem é um turno com controle de concorrência; o mesmo `messageId` não é processado duas vezes.
 - **Operações idempotentes.** Marcar, confirmar, remarcar e cancelar ganham um registro `Started` antes de executar, com chave de idempotência única. Se o resultado ficar desconhecido (queda no meio), o código verifica o estado real no banco em vez de repetir; o evento do Google Agenda tem id derivado da consulta. Detalhes em [`docs/assistente.md`](docs/assistente.md).
 - **Segurança no código, não só no prompt.** CPF, e-mail e telefone são removidos antes de gravar e antes do modelo; pedidos de atendente, urgências, reclamações e exclusão de dados vão para a clínica sem passar pelo modelo; com a conversa na clínica, nenhuma ferramenta roda.
-- **Testes.** Domínio, casos de uso, infraestrutura (persistência com SQLite em memória) e integração da API com `WebApplicationFactory`.
+- **Testes.** Domínio, casos de uso, infraestrutura (persistência com SQLite em memória) e integração da API com `WebApplicationFactory`. Concorrência e migrations são testadas em SQL Server real.
+- **CI.** O GitHub Actions compila e roda todos esses testes, com SQL Server, a cada PR.
 
 ## Autorização de contatos vinculados ao paciente
 
@@ -97,7 +98,7 @@ ClinicAgent/
 | `ClinicAgent.Application` | `UseCases/<Funcionalidade>`, `Validators/`, `Services/Scheduling` (disponibilidade), `Abstractions/Persistence` (repositórios), `Abstractions/Services` (agenda, e-mail, CPF, notificações), `Abstractions/Security` (usuário e clínica ativos) e `Assistant/` (agente, ferramentas, idempotência e dados pessoais). |
 | `ClinicAgent.Infrastructure` | `Persistence/` (contexto, configurações, migrations e repositórios), `Services/Calendar`, `Services/Email`, `Services/Security`, `Services/Notifications`, `Identity/` (usuários, senhas e tokens) e `BackgroundJobs/`. |
 | `ClinicAgent.API` | `Controllers/`, `DTOs/<Funcionalidade>`, `Security/` (políticas, contexto autenticado e filtro por clínica), tratamento de erros e `Program.cs`. |
-| `ClinicAgent.Tests` | `Unit/Domain`, `Unit/Application`, `Unit/Infrastructure` (SQLite em memória) e `Integration/Api`. |
+| `ClinicAgent.Tests` | `Unit/Domain`, `Unit/Application`, `Unit/Infrastructure` (SQLite em memória), `Integration/Api` e `Integration/SqlServer`. |
 
 ### Entidades principais
 
@@ -224,7 +225,15 @@ senha `ClinicAgent.Dev123`, marcando "Trust server certificate".
    dotnet test
    ```
 
-   Não precisam de SQL Server, Google, Gmail nem Ollama. Os testes da API fazem login de verdade, com a autorização ligada.
+   Não precisam de Google, Gmail nem Ollama. Os testes da API fazem login de verdade, com a autorização ligada.
+   Os de concorrência e de migration precisam de um SQL Server e aparecem como pulados sem ele. Para rodá-los com o
+   SQL Server do `docker compose` (cada teste cria e apaga o próprio banco `ClinicAgentTests_...`), no cmd:
+
+   ```bat
+   set SQLSERVER_TEST_CONNECTION=Server=localhost,1434;User Id=sa;Password=<senha do banco>;TrustServerCertificate=True
+   dotnet test --filter "FullyQualifiedName~Integration.SqlServer"
+   ```
+
    Só os de segurança: `dotnet test --filter "FullyQualifiedName~Authentication|FullyQualifiedName~Authorization|FullyQualifiedName~ClinicIsolation|FullyQualifiedName~ClinicUsers"`.
 
 ## Entrar na API

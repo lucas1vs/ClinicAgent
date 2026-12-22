@@ -80,7 +80,7 @@ Só `ClinicAdmin`, e só na clínica do próprio login.
 
 - `role` é `"ClinicAdmin"` ou `"Receptionist"`. Uma pessoa pode ter papéis diferentes em clínicas diferentes.
 - Desativar tira o acesso só àquela clínica. O usuário e os outros vínculos continuam.
-- **O último administrador ativo** não pode ser desativado nem rebaixado (409), nem por duas requisições ao mesmo tempo.
+- **O último administrador ativo** não pode ser desativado nem rebaixado (409), nem por duas requisições ao mesmo tempo (uma delas recebe 409).
 - **Senha inicial:** quem cria o usuário conhece a senha dele. Por isso, até a pessoa trocar a senha, ela não pode ser associada a outra clínica nem cadastrar uma (409). Sem isso, o administrador de uma clínica entraria em outra com a conta do funcionário.
 
 ## Papéis e permissões
@@ -114,8 +114,10 @@ Toda rota exige login, a menos que tenha `[AllowAnonymous]`. Um teste compara a 
 
 1. **A clínica ativa vem só do token.** `HttpClinicContext` é o único lugar que a lê. Um `clinicId` no corpo é ignorado, e um `{clinicId}` diferente na URL responde 404 (`ClinicRouteFilter`).
 2. **O banco filtra tudo por clínica.** `AppDbContext` tem um filtro global em todas as entidades ligadas a uma clínica. Um id de outra clínica, na URL ou no corpo, se comporta como um id que não existe: 404, com a mesma mensagem.
-3. **Sem login, nada é visível.** Só enxergam todas as clínicas as rotinas automáticas, a inicialização e as duas rotas marcadas com `[SystemDataScope]` (callback do Google e chat de demonstração), que descobrem a clínica por outro meio confiável.
-4. **Um teste confere o modelo:** uma entidade nova sem filtro precisa ser justificada na lista de exceções.
+3. **Sem login, nada é visível.** Uma rota anônima não enxerga nenhuma clínica, a não ser as duas marcadas com `[SystemDataScope]` (callback do Google e chat de demonstração), que descobrem a clínica por outro meio confiável.
+4. **O acesso do sistema é sempre pedido, nunca o padrão.** Rotinas automáticas e inicialização usam um escopo criado com `CreateSystemScope()`, que não tem efeito dentro de uma requisição. Fora de uma requisição e sem esse pedido, a consulta lança erro.
+5. **Uma falha de injeção não abre os dados.** `AppDbContext` exige o `IClinicScope`, e a API confere os registros ao subir, em qualquer ambiente: se ele faltar, ela não sobe.
+6. **Um teste confere o modelo:** uma entidade nova sem filtro precisa ser justificada na lista de exceções.
 
 **Pacientes são de uma clínica.** A mesma pessoa em duas clínicas tem dois cadastros independentes, e o CPF é único *por clínica*. Assim nenhuma clínica descobre que um CPF existe em outra. O contato (telefone) é compartilhado, porque não guarda nada além do número e nenhuma rota o consulta.
 
@@ -125,7 +127,7 @@ Toda rota exige login, a menos que tenha `[AllowAnonymous]`. Um teste compara a 
 |---|---|
 | Domain | `ClinicMembership`, `UserSession`, `RefreshToken`, `ClinicRole` |
 | Application | `UseCases/Auth`, `UseCases/ClinicUsers`, `Abstractions/Security` (`ICurrentUser`, `IClinicScope`) |
-| Infrastructure | `Identity/` (Identity e JWT), filtro global em `AppDbContext` |
+| Infrastructure | `Identity/` (Identity e JWT), filtro global em `AppDbContext`, `SystemDataAccess` (acesso do sistema) |
 | API | `Security/` (políticas, contexto autenticado, filtro de rota), `AuthController`, `ClinicUsersController` |
 
 ## Atualizar um banco que já existe
@@ -136,10 +138,11 @@ A migration `AddIdentityAndClinicIsolation` só acrescenta tabelas e a coluna `P
 2. a clínica dos outros pacientes do mesmo telefone, se for uma só (dependentes);
 3. a única clínica do banco, se houver só uma.
 
-Num banco com várias clínicas podem sobrar dois casos:
+**Paciente com consultas em mais de uma clínica:** a migration `SplitPatientsSharedByClinics` cria um cadastro dele em cada uma das outras clínicas, com os mesmos dados e telefones autorizados, e liga as consultas de cada clínica ao cadastro dela. O original fica na clínica da consulta mais recente. Se a clínica já o tiver cadastrado de novo com o mesmo CPF, esse cadastro é usado. A partir daí os cadastros são independentes: mudar um não muda o outro.
+
+Num banco com várias clínicas pode sobrar um caso:
 
 - **Paciente sem nenhum vínculo** fica sem clínica e não aparece para ninguém. Basta cadastrá-lo de novo na clínica certa, ou preencher `Patients.ClinicId` à mão. Para achá-los: `SELECT PatientId, FirstName FROM Patients WHERE ClinicId IS NULL`.
-- **Paciente com consultas em duas clínicas** fica na da consulta mais recente. A outra continua vendo e gerenciando as consultas dela, mas precisa cadastrá-lo de novo para marcar outras.
 
 ## Limitações conhecidas
 
