@@ -515,7 +515,8 @@ public class PrivacyManifestationTests
         ctx.Model.Reply("Olá!").CallTool("ApresentarAvisoPrivacidade").Reply("Segue o aviso.");
         await ctx.SendAsync("Oi");
 
-        var asked = await ctx.SendAsync("Quero ver o aviso de privacidade");
+        // Um pedido que o código não reconhece, mas o modelo sim.
+        var asked = await ctx.SendAsync("Qual é o texto sobre os meus dados?");
 
         Assert.Equal((PrivacyTexts.IdentityHandoffReply, ConversationStatus.Human), (asked.Reply, asked.Status));
         Assert.Empty(await RequestsAsync(ctx));
@@ -523,6 +524,156 @@ public class PrivacyManifestationTests
         // A frase que a explicação sugere também leva à equipe.
         Assert.Contains("Falar com atendente", PrivacyTexts.IdentityUnclearReply);
         Assert.NotNull(HandoffDetector.Detect("Falar com atendente"));
+    }
+
+    // Nada foi gravado sobre o aviso e nenhum cadastro mudou.
+    private static async Task AssertNothingRecordedAsync(AssistantTestContext ctx, string patientsBefore)
+    {
+        Assert.Empty(await AcceptancesAsync(ctx));
+        Assert.Empty(await RefusalsAsync(ctx));
+        Assert.Empty(await RequestsAsync(ctx));
+        Assert.Equal(patientsBefore, await PatientsAsync(ctx));
+    }
+
+    // Todas as colunas de todos os pacientes e vínculos de telefone.
+    private static async Task<string> PatientsAsync(AssistantTestContext ctx)
+    {
+        var db = ctx.Scheduling.Context;
+        db.ChangeTracker.Clear();
+        var rows = (await db.Patients.OrderBy(p => p.PatientId).ToListAsync()).Cast<object>()
+            .Concat(await db.PatientContactAuthorizations.OrderBy(a => a.PatientId).ToListAsync());
+        return string.Join("\n", rows.Select(row => string.Join("|", db.Entry(row).Properties.Select(p => p.CurrentValue))));
+    }
+
+    // Depois da explicação, a resposta ou o pedido vai para a equipe, mesmo que o modelo não chame nenhuma ferramenta.
+    [Theory]
+    [InlineData("Li e aceito")]
+    [InlineData("Aceito")]
+    [InlineData("Não aceito")]
+    [InlineData("Aceito o aviso")]
+    [InlineData("Não aceito o aviso")]
+    [InlineData("Quero ver o aviso")]
+    [InlineData("Falar com atendente")]
+    public async Task UnclearIdentity_AnswerAfterTheExplanation_ShouldHandOff_WithoutRecording(string message)
+    {
+        await using var ctx = await CreateAsync();
+        await AddPatientAsync(ctx, "João", ownPhone: true);
+        var patients = await PatientsAsync(ctx);
+        ctx.Model.Reply("Olá! Como posso ajudar?");
+        var first = await ctx.SendAsync("Oi");
+        Assert.EndsWith(PrivacyTexts.IdentityUnclearReply, first.Reply);
+        Assert.Equal((ConversationStatus.Assistant, false), (first.Status, first.HandedOffNow));
+
+        var result = await ctx.SendAsync(message, messageId: "m1");
+        var repeated = await ctx.SendAsync(message, messageId: "m1");
+
+        Assert.Equal((ConversationStatus.Human, true), (result.Status, result.HandedOffNow));
+        Assert.Equal(message == "Falar com atendente" ? HandleChatMessageUseCase.HandoffReply : PrivacyTexts.IdentityHandoffReply, result.Reply);
+        Assert.Equal((true, result.Reply), (repeated.Duplicate, repeated.Reply));
+        Assert.All(new[] { "Maria", "João" }, name => Assert.DoesNotContain(name, first.Reply + result.Reply));
+        Assert.Single(ctx.Model.Calls);
+        await AssertNothingRecordedAsync(ctx, patients);
+    }
+
+    // Uma resposta que cita o aviso vale em qualquer ponto depois da explicação, não só na mensagem seguinte.
+    [Theory]
+    [InlineData("Li e aceito")]
+    [InlineData("Não aceito o aviso")]
+    public async Task UnclearIdentity_AnswerLaterInTheConversation_ShouldHandOff(string message)
+    {
+        await using var ctx = await CreateAsync();
+        await AddPatientAsync(ctx, "João", ownPhone: true);
+        var patients = await PatientsAsync(ctx);
+        ctx.Model.Reply("Olá!").Reply("Temos limpeza de pele.");
+        await ctx.SendAsync("Oi");
+        await ctx.SendAsync("Quais serviços vocês têm?");
+
+        Assert.Equal(PrivacyTexts.IdentityHandoffReply, (await ctx.SendAsync(message)).Reply);
+        await AssertNothingRecordedAsync(ctx, patients);
+    }
+
+    [Theory]
+    [InlineData("Ok")]
+    [InlineData("Talvez")]
+    [InlineData("Entendi")]
+    [InlineData("Aceito esse horário")]
+    [InlineData("Não aceito esse horário")]
+    [InlineData("Me manda um aviso antes da consulta")]
+    public async Task UnclearIdentity_VagueOrUnrelatedMessage_ShouldStayWithTheAssistant(string message)
+    {
+        await using var ctx = await CreateAsync();
+        await AddPatientAsync(ctx, "João", ownPhone: true);
+        var patients = await PatientsAsync(ctx);
+        ctx.Model.Reply("Olá!").Reply("Certo.");
+        await ctx.SendAsync("Oi");
+
+        var result = await ctx.SendAsync(message);
+
+        // A explicação não se repete.
+        Assert.Equal(("Certo.", ConversationStatus.Assistant), (result.Reply, result.Status));
+        await AssertNothingRecordedAsync(ctx, patients);
+    }
+
+    // "Aceito" sozinho responde ao horário oferecido, não ao aviso, mesmo que a explicação venha na mesma mensagem.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task UnclearIdentity_AcceptingAnOfferedTime_ShouldBookNormally(bool offerWithExplanation)
+    {
+        await using var ctx = await CreateAsync();
+        await AddPatientAsync(ctx, "João", ownPhone: true);
+        var patients = await PatientsAsync(ctx);
+
+        if (!offerWithExplanation)
+        {
+            ctx.Model.Reply("Olá!");
+            await ctx.SendAsync("Oi");
+        }
+
+        ctx.Model.Reply("Tenho terça às 9h. Pode ser?")
+            .CallTool("MarcarConsulta", ctx.BookArguments()).Reply("Reservei terça às 9h. Confirma?");
+        await ctx.SendAsync("Quero marcar uma limpeza");
+        var result = await ctx.SendAsync("Aceito");
+
+        Assert.Equal(("Reservei terça às 9h. Confirma?", ConversationStatus.Assistant), (result.Reply, result.Status));
+        Assert.Single(await ctx.AppointmentsAsync());
+        await AssertNothingRecordedAsync(ctx, patients);
+    }
+
+    // Antes da explicação não há a que responder: a primeira mensagem nunca encaminha só pela identidade.
+    [Fact]
+    public async Task UnclearIdentity_FirstMessage_ShouldExplain_EvenIfItLooksLikeAnAnswer()
+    {
+        await using var ctx = await CreateAsync();
+        await AddPatientAsync(ctx, "João", ownPhone: true);
+        var patients = await PatientsAsync(ctx);
+        ctx.Model.Reply("Olá!");
+
+        var result = await ctx.SendAsync("Li e aceito");
+
+        Assert.Equal(($"Olá!\n\n{PrivacyTexts.IdentityUnclearReply}", ConversationStatus.Assistant), (result.Reply, result.Status));
+        await AssertNothingRecordedAsync(ctx, patients);
+    }
+
+    // As mesmas mensagens, com um adulto só no telefone, seguem o fluxo normal.
+    [Theory]
+    [InlineData("Li e aceito", 1, 0)]
+    [InlineData("Aceito o aviso", 1, 0)]
+    [InlineData("Não aceito", 0, 1)]
+    [InlineData("Não aceito o aviso", 0, 1)]
+    [InlineData("Ok", 0, 0)]
+    [InlineData("Aceito esse horário", 0, 0)]
+    public async Task SingleIdentity_ShouldKeepTheNormalFlow(string message, int acceptances, int refusals)
+    {
+        await using var ctx = await CreateAsync();
+        await PresentAsync(ctx);
+        ctx.Model.Reply("Certo.");
+
+        var result = await ctx.SendAsync(message);
+
+        Assert.Equal(ConversationStatus.Assistant, result.Status);
+        Assert.Equal(acceptances, (await AcceptancesAsync(ctx)).Count);
+        Assert.Equal(refusals, (await RefusalsAsync(ctx)).Count);
     }
 
     // O aviso foi mostrado a Maria, e só depois outro adulto foi cadastrado com o mesmo telefone.

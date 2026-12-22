@@ -50,6 +50,19 @@ public static partial class PrivacyAnswerDetector
     [GeneratedRegex(@"\b(sim|nao|ok|okay|okey|entendi|entendido|ciente|certo|claro|talvez|beleza|blz|tudo bem|ta bom|pode ser|acho|confirmo|show|joia)\b")]
     private static partial Regex ShortReplyPattern();
 
+    [GeneratedRegex(@"\b(ver|rever|ler|reler|mostr\w*|mand\w*|envi\w*|apresent\w*)\b( \w+){0,2} (o|a|esse|este) (texto d[oa] )?(aviso|politica de privacidade|termo de privacidade)( de privacidade)?( da clinica)?( de novo| novamente| por favor| agora)*$")]
+    private static partial Regex NoticeRequestPattern();
+
+    [GeneratedRegex(@"\bnao\b")]
+    private static partial Regex NegationPattern();
+
+    // O paciente pede para ver o aviso ("quero ver o aviso"). "Me manda um aviso antes da consulta" não é isso.
+    public static bool AsksForNotice(string message)
+    {
+        var text = Normalize(message);
+        return NoticeRequestPattern().IsMatch(text) && !NegationPattern().IsMatch(text);
+    }
+
     // answersPrompt: a última mensagem do assistente foi a que pediu a resposta. Um "aceito" sozinho só vale
     // aí; em outro ponto da conversa pode ser sobre um horário. "Li e aceito" e "aceito o aviso" valem sempre.
     public static PrivacyAnswer Detect(string message, bool answersPrompt)

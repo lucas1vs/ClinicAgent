@@ -42,6 +42,17 @@ public static partial class PrivacyTexts
     public static bool AsksForAnswer(string assistantMessage) =>
         assistantMessage.EndsWith(HowToAnswer, StringComparison.Ordinal);
 
+    // A mensagem do assistente só tratou da identificação? Se ela também ofereceu um horário ou pediu uma
+    // confirmação, um "aceito" sozinho pode ser sobre a consulta.
+    public static bool OnlyExplainsIdentity(string assistantMessage)
+    {
+        var index = assistantMessage.IndexOf(IdentityUnclear, StringComparison.Ordinal);
+        return index >= 0 && !SchedulingOfferPattern().IsMatch(assistantMessage[..index]);
+    }
+
+    [GeneratedRegex(@"\b\d{1,2}\s?(h|:\d{2})|\bconfirma|\bpode ser\b", RegexOptions.IgnoreCase)]
+    private static partial Regex SchedulingOfferPattern();
+
     public static string Present(string clinicName, PrivacyNotice notice, IReadOnlyList<PendingPrivacySubject> subjects)
     {
         var self = subjects.FirstOrDefault(s => s.Relationship == PatientRelationship.Self);

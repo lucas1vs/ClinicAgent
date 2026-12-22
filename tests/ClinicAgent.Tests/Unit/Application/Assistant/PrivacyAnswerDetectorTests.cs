@@ -71,4 +71,15 @@ public class PrivacyAnswerDetectorTests
     [InlineData("Sua consulta está confirmada. O preço é R$ 150.00.", "Sua consulta está confirmada. O preço é R$ 150.00.", false)]
     public void FalseClaims_ShouldBeRemovedFromModelText(string text, string expected, bool claimed) =>
         Assert.Equal((expected, claimed), PrivacyTexts.RemoveFalseClaims(text));
+
+    [Theory]
+    [InlineData("Quero ver o aviso", true)]
+    [InlineData("Pode me mandar o aviso de privacidade, por favor?", true)]
+    [InlineData("Me mostra a política de privacidade de novo", true)]
+    [InlineData("Não quero ver o aviso", false)]
+    [InlineData("Me manda um aviso antes da consulta", false)]
+    [InlineData("Pode mandar o aviso da consulta?", false)]
+    [InlineData("Quero ver os horários", false)]
+    public void AsksForNotice_ShouldOnlyMatchThePrivacyNotice(string message, bool expected) =>
+        Assert.Equal(expected, PrivacyAnswerDetector.AsksForNotice(message));
 }

@@ -193,8 +193,8 @@ public sealed class HandleChatMessageUseCase
             return new ChatMessageResult(conversation.ConversationId, conversation.Status, text, true, false);
         }
 
-        // Resposta ao aviso de privacidade de alguém que não dá para identificar: nada é registrado.
-        if (await _privacyReplies.NeedsIdentificationAsync(session, turn))
+        // Resposta ao aviso de privacidade, ou pedido para vê-lo, de alguém que não dá para identificar: nada é registrado.
+        if (await _privacyReplies.NeedsIdentificationAsync(session, conversation, turn))
         {
             conversation.HandOffToHuman(PrivacyTexts.IdentityHandoffReason, nowUtc);
             await FinishTurnAsync(conversation, turn, PrivacyTexts.IdentityHandoffReply, ++lastSequence, nowUtc);

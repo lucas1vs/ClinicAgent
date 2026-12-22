@@ -521,18 +521,30 @@ public class PrivacyTests(PrivacyApiFactory factory) : IClassFixture<PrivacyApiF
         Assert.Equal(2, (await PendingAsync(admin)).Count);
     }
 
-    [SqlServerFact]
-    public async Task SharedPhone_ShouldHandOff_WithoutTouchingAnyPatient()
+    [SqlServerTheory]
+    [InlineData("Li e aceito")]
+    [InlineData("Não aceito")]
+    [InlineData("Quero ver o aviso")]
+    public async Task SharedPhone_ShouldHandOff_WithoutTouchingAnyPatient(string answer)
     {
+        // Outra clínica, com o mesmo telefone e um adulto só: nada do que acontece aqui chega lá.
+        var other = await factory.CreateClinicAsync();
+        await PublishAsync(other, "Aviso da outra clínica.");
         var admin = await factory.CreateClinicAsync();
         await PublishAsync(admin, "Aviso da clínica.");
         var phone = NewPhone();
         var maria = await RegisterAsync(admin, phone);
         var joao = await RegisterAsync(admin, phone, "529.982.247-25", "João");
+        var inOther = await RegisterAsync(other, phone);
+        Task<List<Patient>> PatientsAsync() => QueryAsync(db => db.Patients.AsNoTracking()
+            .Where(p => p.ClinicId == admin.ClinicId).OrderBy(p => p.PatientId).ToListAsync());
+        var before = await PatientsAsync();
         factory.Model.Reply("Olá!");
 
         Assert.EndsWith(PrivacyTexts.IdentityUnclearReply, await ChatAsync(admin, phone, "Oi"));
-        Assert.Equal(PrivacyTexts.IdentityHandoffReply, await ChatAsync(admin, phone, "Li e aceito"));
+        Assert.Equal(PrivacyTexts.IdentityHandoffReply, await ChatAsync(admin, phone, answer, "m1"));
+        Assert.Equal(PrivacyTexts.IdentityHandoffReply, await ChatAsync(admin, phone, answer, "m1"));
+        Assert.Equivalent(before, await PatientsAsync(), strict: true);
 
         foreach (var patientId in new[] { maria.PatientId, joao.PatientId })
         {
@@ -544,6 +556,11 @@ public class PrivacyTests(PrivacyApiFactory factory) : IClassFixture<PrivacyApiF
 
         var waiting = await admin.Client.GetStringAsync("/api/dev/conversations/human");
         Assert.Contains("Confirmar de quem", waiting);
+
+        await AcceptAsync(other, phone);
+        Assert.Equal("Accepted", (await PrivacyAsync(other, inOther.PatientId))!.Status);
+        Assert.Equal(0, await QueryAsync(db => db.PrivacyAcceptances.CountAsync(a => a.ClinicId == admin.ClinicId)));
+        Assert.Equal(0, await QueryAsync(db => db.PrivacyRefusals.CountAsync(x => x.ClinicId == admin.ClinicId)));
     }
 
     // Bancos que já rodaram a primeira migration desta funcionalidade guardavam só a última recusa.

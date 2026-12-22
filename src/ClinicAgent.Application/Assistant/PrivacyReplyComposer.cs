@@ -39,22 +39,42 @@ public sealed class PrivacyReplyComposer
     public async Task<PrivacyAnswer> ReadAnswerAsync(AssistantSession session, ConversationMessage message) =>
         await _consent.ReadAnswerAsync(await _consent.GetSituationAsync(session.ClinicId, session.ContactId), message);
 
-    // O paciente respondeu ao aviso, mas não dá para saber quem ele é: a resposta não vale para ninguém, e só a
-    // clínica pode resolver.
-    public async Task<bool> NeedsIdentificationAsync(AssistantSession session, ConversationMessage message)
+    // O paciente pediu o aviso, ou respondeu a ele, mas não dá para saber quem ele é: a resposta não vale para
+    // ninguém, e só a clínica pode resolver. Só lê: não grava aceite nem recusa e não muda nenhuma solicitação.
+    public async Task<bool> NeedsIdentificationAsync(
+        AssistantSession session, Conversation conversation, ConversationMessage message)
     {
-        // O mais barato primeiro: quase nenhuma mensagem é uma resposta ao aviso.
-        if (!PrivacyAnswerDetector.Detect(message.Content, answersPrompt: true).IsExplicit)
+        // O mais barato primeiro: quase nenhuma mensagem é sobre o aviso.
+        var asksForNotice = PrivacyAnswerDetector.AsksForNotice(message.Content);
+
+        if (!asksForNotice && !PrivacyAnswerDetector.Detect(message.Content, answersPrompt: true).IsExplicit)
             return false;
 
-        if (!(await _consent.GetSituationAsync(session.ClinicId, session.ContactId)).IdentityUnclear)
+        var situation = await _consent.GetSituationAsync(session.ClinicId, session.ContactId);
+
+        if (!situation.IdentityUnclear)
             return false;
+
+        if (asksForNotice)
+            return true;
 
         var previous = await _conversationRepository.GetLastAssistantMessageBeforeAsync(message.ConversationId, message.Sequence);
-        var answersPrompt = previous is not null && PrivacyTexts.AsksForAnswer(previous.Content);
+        var answersNotice = previous is not null && PrivacyTexts.AsksForAnswer(previous.Content);
+
+        // Sem o aviso nem a explicação antes, não há a que responder: a resposta do assistente vai explicar.
+        if (!answersNotice && !IdentityExplained(conversation, situation.Notice!))
+            return false;
+
+        // Quem cita o aviso ("não aceito o aviso") responde em qualquer ponto depois da explicação. Um "não aceito"
+        // sozinho só conta logo depois do aviso ou dela; em outro ponto pode ser sobre um horário.
+        var answersPrompt = answersNotice || (previous is not null && PrivacyTexts.OnlyExplainsIdentity(previous.Content));
 
         return PrivacyAnswerDetector.Detect(message.Content, answersPrompt).IsExplicit;
     }
+
+    // Uma explicação por versão do aviso.
+    private static bool IdentityExplained(Conversation conversation, PrivacyNotice notice) =>
+        conversation.IdentityUnclearNotifiedAt >= notice.PublishedAt;
 
     public async Task<PrivacyReply> ComposeAsync(
         AssistantSession session, Clinic clinic, Conversation conversation, ConversationMessage message,
@@ -74,8 +94,7 @@ public sealed class PrivacyReplyComposer
                 return new PrivacyReply(text, null, null, NeedsIdentification: true);
 
             // Explica uma vez por versão do aviso. Nenhum paciente é escolhido nem alterado.
-            if (conversation.IdentityUnclearNotifiedAt is null ||
-                conversation.IdentityUnclearNotifiedAt < situation.Notice!.PublishedAt)
+            if (!IdentityExplained(conversation, situation.Notice!))
                 return new PrivacyReply(text, PrivacyTexts.IdentityUnclearReply, _ =>
                 {
                     conversation.MarkIdentityUnclearNotified(_timeProvider.GetUtcNow().UtcDateTime);
