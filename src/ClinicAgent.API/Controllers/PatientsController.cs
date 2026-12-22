@@ -1,12 +1,16 @@
 using ClinicAgent.API.DTOs.Patients;
+using ClinicAgent.API.Security;
 using ClinicAgent.Application.Abstractions.Persistence;
+using ClinicAgent.Application.Abstractions.Security;
 using ClinicAgent.Application.UseCases.Patients;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
 namespace ClinicAgent.API.Controllers;
 
 [ApiController]
 [Route("api/patients")]
+[Authorize(Policy = ClinicPolicies.Staff)]
 public sealed class PatientsController : ControllerBase
 {
     [HttpGet("{patientId:guid}")]
@@ -28,9 +32,11 @@ public sealed class PatientsController : ControllerBase
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<ActionResult<RegisterPatientResponse>> Register(
         [FromBody] RegisterPatientRequest request,
+        [FromServices] ICurrentUser currentUser,
         [FromServices] RegisterPatientUseCase useCase)
     {
         var result = await useCase.ExecuteAsync(new RegisterPatientCommand(
+            currentUser.ClinicId,
             request.PhoneNumber,
             request.FirstName,
             request.LastName,
@@ -75,10 +81,12 @@ public sealed class PatientsController : ControllerBase
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<ActionResult<PatientResponse>> RegisterDependent(
         [FromBody] RegisterDependentRequest request,
+        [FromServices] ICurrentUser currentUser,
         [FromServices] RegisterDependentUseCase useCase,
         [FromServices] IPatientRepository repository)
     {
         var dependentId = await useCase.ExecuteAsync(new RegisterDependentCommand(
+            currentUser.ClinicId,
             request.GuardianContactId,
             request.FirstName,
             request.LastName,

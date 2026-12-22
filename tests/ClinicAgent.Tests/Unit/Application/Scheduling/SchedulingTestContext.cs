@@ -79,6 +79,7 @@ public sealed class SchedulingTestContext : IAsyncDisposable
         Service = new Service(Clinic.ClinicId, "Limpeza de pele", 60, 150m);
 
         Patient = new Patient("Maria", "Silva", "hmac", "encrypted");
+        Patient.AssignToClinic(Clinic.ClinicId);
         Patient.SetEmail("maria@email.com");
         Patient.MarkEmailAsVerified();
 

@@ -12,7 +12,7 @@ public class PatientRegistrationUseCaseTests
     {
         await using var ctx = await PatientRegistrationTestContext.CreateAsync();
 
-        var result = await ctx.Register.ExecuteAsync(PatientRegistrationTestContext.MariaCommand());
+        var result = await ctx.Register.ExecuteAsync(ctx.MariaCommand());
 
         var patient = await ctx.Context.Patients.SingleAsync();
         Assert.Equal(result.PatientId, patient.PatientId);
@@ -38,7 +38,7 @@ public class PatientRegistrationUseCaseTests
         await using var ctx = await PatientRegistrationTestContext.CreateAsync();
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            ctx.Register.ExecuteAsync(PatientRegistrationTestContext.MariaCommand(privacy: false)));
+            ctx.Register.ExecuteAsync(ctx.MariaCommand(privacy: false)));
 
         Assert.Empty(ctx.Email.Sent);
     }
@@ -49,16 +49,16 @@ public class PatientRegistrationUseCaseTests
         await using var ctx = await PatientRegistrationTestContext.CreateAsync();
 
         await Assert.ThrowsAsync<ArgumentException>(() =>
-            ctx.Register.ExecuteAsync(PatientRegistrationTestContext.MariaCommand(cpf: "529.982.247-24")));
+            ctx.Register.ExecuteAsync(ctx.MariaCommand(cpf: "529.982.247-24")));
     }
 
     [Fact]
     public async Task Register_WithExistingCpf_ShouldThrow()
     {
         await using var ctx = await PatientRegistrationTestContext.CreateAsync();
-        await ctx.Register.ExecuteAsync(PatientRegistrationTestContext.MariaCommand());
+        await ctx.Register.ExecuteAsync(ctx.MariaCommand());
 
-        var other = PatientRegistrationTestContext.MariaCommand() with { PhoneNumber = "+5511888888888", Cpf = "52998224725" };
+        var other = ctx.MariaCommand() with { PhoneNumber = "+5511888888888", Cpf = "52998224725" };
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => ctx.Register.ExecuteAsync(other));
     }
@@ -67,7 +67,7 @@ public class PatientRegistrationUseCaseTests
     public async Task Register_Minor_ShouldThrow()
     {
         await using var ctx = await PatientRegistrationTestContext.CreateAsync();
-        var minor = PatientRegistrationTestContext.MariaCommand() with { BirthDate = new DateOnly(2015, 1, 1) };
+        var minor = ctx.MariaCommand() with { BirthDate = new DateOnly(2015, 1, 1) };
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => ctx.Register.ExecuteAsync(minor));
     }
@@ -76,7 +76,7 @@ public class PatientRegistrationUseCaseTests
     public async Task Verify_WithCorrectCode_ShouldMarkEmailAsVerified()
     {
         await using var ctx = await PatientRegistrationTestContext.CreateAsync();
-        var result = await ctx.Register.ExecuteAsync(PatientRegistrationTestContext.MariaCommand());
+        var result = await ctx.Register.ExecuteAsync(ctx.MariaCommand());
 
         await ctx.Verify.ExecuteAsync(result.EmailVerificationId, ctx.Email.LastCode);
 
@@ -89,7 +89,7 @@ public class PatientRegistrationUseCaseTests
     public async Task Verify_WithWrongCode_ShouldCountAttempt()
     {
         await using var ctx = await PatientRegistrationTestContext.CreateAsync();
-        var result = await ctx.Register.ExecuteAsync(PatientRegistrationTestContext.MariaCommand());
+        var result = await ctx.Register.ExecuteAsync(ctx.MariaCommand());
         var wrong = ctx.Email.LastCode == "000000" ? "111111" : "000000";
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
@@ -104,7 +104,7 @@ public class PatientRegistrationUseCaseTests
     public async Task Verify_AfterExpiration_ShouldThrow()
     {
         await using var ctx = await PatientRegistrationTestContext.CreateAsync();
-        var result = await ctx.Register.ExecuteAsync(PatientRegistrationTestContext.MariaCommand());
+        var result = await ctx.Register.ExecuteAsync(ctx.MariaCommand());
 
         ctx.Time.Advance(TimeSpan.FromMinutes(6));
 
@@ -116,7 +116,7 @@ public class PatientRegistrationUseCaseTests
     public async Task Resend_ShouldSendNewCodeThatWorks()
     {
         await using var ctx = await PatientRegistrationTestContext.CreateAsync();
-        var result = await ctx.Register.ExecuteAsync(PatientRegistrationTestContext.MariaCommand());
+        var result = await ctx.Register.ExecuteAsync(ctx.MariaCommand());
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => ctx.Resend.ExecuteAsync(result.EmailVerificationId));
 
@@ -132,11 +132,11 @@ public class PatientRegistrationUseCaseTests
     public async Task RegisterDependent_WithVerifiedGuardian_ShouldAuthorizeGuardianContact()
     {
         await using var ctx = await PatientRegistrationTestContext.CreateAsync();
-        var guardian = await ctx.Register.ExecuteAsync(PatientRegistrationTestContext.MariaCommand());
+        var guardian = await ctx.Register.ExecuteAsync(ctx.MariaCommand());
         await ctx.Verify.ExecuteAsync(guardian.EmailVerificationId, ctx.Email.LastCode);
 
         var dependentId = await ctx.RegisterDependent.ExecuteAsync(new RegisterDependentCommand(
-            guardian.ContactId, "Pedro", "Silva", "111.444.777-35", new DateOnly(2018, 3, 2)));
+            ctx.Clinic.ClinicId, guardian.ContactId, "Pedro", "Silva", "111.444.777-35", new DateOnly(2018, 3, 2)));
 
         var authorization = await ctx.Context.PatientContactAuthorizations
             .SingleAsync(a => a.PatientId == dependentId);
@@ -148,23 +148,23 @@ public class PatientRegistrationUseCaseTests
     public async Task RegisterDependent_WithUnverifiedGuardian_ShouldThrow()
     {
         await using var ctx = await PatientRegistrationTestContext.CreateAsync();
-        var guardian = await ctx.Register.ExecuteAsync(PatientRegistrationTestContext.MariaCommand());
+        var guardian = await ctx.Register.ExecuteAsync(ctx.MariaCommand());
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             ctx.RegisterDependent.ExecuteAsync(new RegisterDependentCommand(
-                guardian.ContactId, "Pedro", "Silva", "111.444.777-35", new DateOnly(2018, 3, 2))));
+                ctx.Clinic.ClinicId, guardian.ContactId, "Pedro", "Silva", "111.444.777-35", new DateOnly(2018, 3, 2))));
     }
 
     [Fact]
     public async Task RegisterDependent_Adult_ShouldThrow()
     {
         await using var ctx = await PatientRegistrationTestContext.CreateAsync();
-        var guardian = await ctx.Register.ExecuteAsync(PatientRegistrationTestContext.MariaCommand());
+        var guardian = await ctx.Register.ExecuteAsync(ctx.MariaCommand());
         await ctx.Verify.ExecuteAsync(guardian.EmailVerificationId, ctx.Email.LastCode);
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             ctx.RegisterDependent.ExecuteAsync(new RegisterDependentCommand(
-                guardian.ContactId, "João", "Silva", "111.444.777-35", new DateOnly(1995, 3, 2))));
+                ctx.Clinic.ClinicId, guardian.ContactId, "João", "Silva", "111.444.777-35", new DateOnly(1995, 3, 2))));
     }
 
     [Fact]
@@ -174,7 +174,7 @@ public class PatientRegistrationUseCaseTests
         ctx.Email.Fail = true;
 
         await Assert.ThrowsAsync<ClinicAgent.Application.Abstractions.Services.EmailDeliveryException>(() =>
-            ctx.Register.ExecuteAsync(PatientRegistrationTestContext.MariaCommand()));
+            ctx.Register.ExecuteAsync(ctx.MariaCommand()));
 
         var verification = await ctx.Context.EmailVerifications.SingleAsync();
         ctx.Email.Fail = false;

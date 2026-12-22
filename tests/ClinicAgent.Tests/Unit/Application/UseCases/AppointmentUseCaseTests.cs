@@ -62,6 +62,7 @@ public class AppointmentUseCaseTests
     {
         await using var ctx = await CreateAsync();
         var child = new Patient("Pedro", "Silva", "hmac-pedro", "encrypted-pedro");
+        child.AssignToClinic(ctx.Clinic.ClinicId);
         child.SetBirthDate(new DateOnly(2018, 3, 2), Monday);
         var authorization = new PatientContactAuthorization(child.PatientId, ctx.Contact.ContactId, ctx.Contact.ContactId);
         authorization.Accept();

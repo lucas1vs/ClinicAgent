@@ -1,16 +1,19 @@
 using ClinicAgent.API.DTOs.Clinics;
 using ClinicAgent.API.DTOs.Professionals;
 using ClinicAgent.API.DTOs.Services;
+using ClinicAgent.API.Security;
 using ClinicAgent.Application.Abstractions.Persistence;
 using ClinicAgent.Application.UseCases.Clinics;
 using ClinicAgent.Application.UseCases.Professionals;
 using ClinicAgent.Application.UseCases.Services;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
 namespace ClinicAgent.API.Controllers;
 
 [ApiController]
 [Route("api/clinics")]
+[Authorize(Policy = ClinicPolicies.Staff)]
 public sealed class ClinicsController : ControllerBase
 {
     private readonly IClinicRepository _clinicRepository;
@@ -27,11 +30,13 @@ public sealed class ClinicsController : ControllerBase
         _professionalRepository = professionalRepository;
     }
 
+    // Cadastra outra clínica; quem cadastra vira administrador dela. A primeira clínica vem do Bootstrap.
     [HttpPost]
+    [Authorize(Policy = ClinicPolicies.ClinicAdmin)]
     [ProducesResponseType(typeof(ClinicResponse), StatusCodes.Status201Created)]
     public async Task<ActionResult<ClinicResponse>> Create(
         [FromBody] ClinicRequest request,
-        [FromServices] CreateClinicUseCase useCase)
+        [FromServices] RegisterClinicUseCase useCase)
     {
         var clinic = await useCase.ExecuteAsync(ToData(request));
 
@@ -49,6 +54,7 @@ public sealed class ClinicsController : ControllerBase
     }
 
     [HttpPut("{clinicId:guid}")]
+    [Authorize(Policy = ClinicPolicies.ClinicAdmin)]
     [ProducesResponseType(typeof(ClinicResponse), StatusCodes.Status200OK)]
     public async Task<ActionResult<ClinicResponse>> Update(
         Guid clinicId,
@@ -72,6 +78,7 @@ public sealed class ClinicsController : ControllerBase
     }
 
     [HttpPost("{clinicId:guid}/services")]
+    [Authorize(Policy = ClinicPolicies.ClinicAdmin)]
     [ProducesResponseType(typeof(ServiceResponse), StatusCodes.Status201Created)]
     public async Task<ActionResult<ServiceResponse>> CreateService(
         Guid clinicId,
@@ -95,6 +102,7 @@ public sealed class ClinicsController : ControllerBase
     }
 
     [HttpPost("{clinicId:guid}/professionals")]
+    [Authorize(Policy = ClinicPolicies.ClinicAdmin)]
     [ProducesResponseType(typeof(ProfessionalResponse), StatusCodes.Status201Created)]
     public async Task<ActionResult<ProfessionalResponse>> CreateProfessional(
         Guid clinicId,

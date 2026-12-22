@@ -79,7 +79,7 @@ O SQL Server é a fonte da verdade das consultas. O Google Agenda é sincronizad
 - **Pela regra no código** (`HandoffDetector`, sem chamar o modelo): pedido para falar com uma pessoa, possível urgência (com orientação de ligar 192 ou procurar um pronto-socorro), reclamação ou pedido de exclusão de dados.
 - **Com a conversa em `Human`:** a mensagem do paciente é gravada para a equipe (`ForClinic`). O modelo e as ferramentas não rodam.
 - **Registro:** motivo (`HandoffReason`), data e hora (`HandedOffAt`), quem devolveu (`ReturnedBy`) e quando (`ReturnedAt`).
-- **Rotas de demonstração:** `GET /api/dev/conversations/human` lista as conversas esperando a clínica; `POST /api/dev/conversations/{id}/return-to-assistant` com `{ "returnedBy": "Nome" }` devolve a conversa para a IA.
+- **Rotas de demonstração:** `GET /api/dev/conversations/human` lista as conversas esperando a clínica; `POST /api/dev/conversations/{id}/return-to-assistant` devolve a conversa para a IA e registra o usuário logado. As duas exigem login e só alcançam a clínica do token.
 
 ## Dados pessoais (LGPD)
 
@@ -91,16 +91,16 @@ O SQL Server é a fonte da verdade das consultas. O Google Agenda é sincronizad
 
 ## Segurança do endpoint
 
-A API ainda **não tem autenticação**. Por isso não existe rota pública de chat:
+A equipe da clínica entra com login ([`autenticacao.md`](autenticacao.md)), mas o **paciente não tem login**. Por isso não existe rota pública de chat:
 
 - Todas as rotas `/api/dev/...` do assistente respondem 404 fora de `Development`.
+- As rotas de conversas (`/api/dev/conversations/...`) exigem login. Só o chat é anônimo, porque simula o paciente.
 - O contato é sempre o telefone de demonstração da configuração (`Assistant:DemoContactPhone`). O corpo só tem `message` e `messageId`; qualquer campo extra (contato, clínica, conversa) é ignorado.
 - Com a IA desligada (`Ai:Enabled=false`, o padrão), a rota de chat responde 503.
 
 ## Limitações conhecidas
 
 - **Sem notificação à clínica** quando a conversa é encaminhada: a equipe só vê pela rota de demonstração.
-- **"Quem devolveu" é um texto informado na requisição**, sem login, então não é uma identidade verificada.
 - **O filtro de dados pessoais é por padrões** (CPF, e-mail, telefone). Nomes, endereços e relatos de saúde em texto livre continuam passando e ficam no histórico até a retenção ou a exclusão. Onze dígitos seguidos são tratados como CPF, mesmo quando são um celular.
 - **Não dá para garantir por código que o modelo nunca escreva uma orientação de saúde** no texto. O prompt proíbe, e os casos óbvios vão para a clínica antes do modelo, mas a resposta do modelo não é auditada.
 - **O detector de encaminhamento é uma lista simples de expressões**: pega os casos óbvios, não entende contexto.

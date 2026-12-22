@@ -1,7 +1,9 @@
 using System.Net;
 using ClinicAgent.API.Infrastructure;
+using ClinicAgent.API.Security;
 using ClinicAgent.Application.Abstractions.Services;
 using ClinicAgent.Application.UseCases.Professionals;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
 namespace ClinicAgent.API.Controllers;
@@ -11,7 +13,11 @@ namespace ClinicAgent.API.Controllers;
 [Route("api/google-calendar")]
 public sealed class GoogleCalendarController : ControllerBase
 {
+    // Anônima: quem chega aqui é o navegador voltando do Google, sem token. O profissional vem do state
+    // assinado, que só é gerado para um administrador da clínica dele.
     [HttpGet("callback")]
+    [AllowAnonymous]
+    [SystemDataScope]
     [Produces("text/html")]
     public async Task<ContentResult> Callback(
         [FromQuery] string? code,

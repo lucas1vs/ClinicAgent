@@ -17,8 +17,8 @@ public class PatientRepository : IPatientRepository
     public async Task<Patient?> GetByIdAsync(Guid patientId) =>
         await _context.Patients.FirstOrDefaultAsync(p => p.PatientId == patientId);
 
-    public async Task<Patient?> GetByCpfHmacAsync(string cpfHmac) =>
-        await _context.Patients.FirstOrDefaultAsync(p => p.CpfHmac == cpfHmac);
+    public async Task<Patient?> GetByCpfHmacAsync(Guid clinicId, string cpfHmac) =>
+        await _context.Patients.FirstOrDefaultAsync(p => p.ClinicId == clinicId && p.CpfHmac == cpfHmac);
 
     public async Task AddAsync(Patient patient) =>
         await _context.Patients.AddAsync(patient);

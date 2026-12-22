@@ -37,6 +37,16 @@ services:
       Security__CpfHmacKey: ${CPF_HMAC_KEY:-ZGV2LW9ubHktY3BmLWhtYWMta2V5LTAxMjM0NTY3ODk=}
       Security__CpfEncryptionKey: ${CPF_ENCRYPTION_KEY:-ZGV2LW9ubHktY3BmLWFlcy1rZXktMDEyMzQ1Njc4OWE=}
       Security__TokenEncryptionKey: ${TOKEN_ENCRYPTION_KEY:-ZGV2LW9ubHktdG9rZW4tYWVzLWtleS0wMTIzNDU2Nzg=}
+      # Login: sem JWT_SIGNING_KEY a API usa uma chave temporária (só em Development).
+      Jwt__SigningKey: ${JWT_SIGNING_KEY:-}
+      # Primeiro administrador; vazio = nada é criado. Veja docs/autenticacao.md.
+      Bootstrap__AdminEmail: ${BOOTSTRAP_ADMIN_EMAIL:-}
+      Bootstrap__AdminName: ${BOOTSTRAP_ADMIN_NAME:-Administrador}
+      Bootstrap__AdminPassword: ${BOOTSTRAP_ADMIN_PASSWORD:-}
+      Bootstrap__ClinicId: ${BOOTSTRAP_CLINIC_ID:-}
+      Bootstrap__ClinicName: ${BOOTSTRAP_CLINIC_NAME:-}
+      Bootstrap__ClinicPhoneNumber: ${BOOTSTRAP_CLINIC_PHONE:-}
+      Bootstrap__ClinicAddress: ${BOOTSTRAP_CLINIC_ADDRESS:-}
       Email__GmailAddress: ${GMAIL_ADDRESS:-domingoslucas81@gmail.com}
       Email__GmailAppPassword: ${GMAIL_APP_PASSWORD:-}
       Email__SenderName: ${EMAIL_SENDER_NAME:-ClinicAgent}

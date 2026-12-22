@@ -4,6 +4,10 @@ public class Patient
 {
     public Guid PatientId { get; private set; }
 
+    // Clínica dona do cadastro. A mesma pessoa em duas clínicas tem dois cadastros independentes.
+    // Só fica nula em cadastros antigos que a migration não conseguiu ligar a uma clínica.
+    public Guid? ClinicId { get; private set; }
+
     // ALTERADO: nome dividido em duas propriedades
     public string FirstName { get; private set; }
     public string LastName { get; private set; }
@@ -72,6 +76,18 @@ public class Patient
         CpfEncrypted = cpfEncrypted;
         CreatedAt = DateTime.UtcNow;
         IsActive = true;
+    }
+
+    // O cadastro não muda de clínica depois de atribuído.
+    public void AssignToClinic(Guid clinicId)
+    {
+        if (clinicId == Guid.Empty)
+            throw new ArgumentException("A clínica é obrigatória.");
+
+        if (ClinicId is not null && ClinicId != clinicId)
+            throw new InvalidOperationException("O paciente já pertence a uma clínica.");
+
+        ClinicId = clinicId;
     }
 
     public void SetEmail(string? email)

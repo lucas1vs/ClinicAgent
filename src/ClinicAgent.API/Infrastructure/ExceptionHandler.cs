@@ -1,3 +1,4 @@
+using ClinicAgent.Application.Abstractions.Security;
 using ClinicAgent.Application.Abstractions.Services;
 using ClinicAgent.Application.Assistant;
 using FluentValidation;
@@ -25,6 +26,7 @@ public sealed class ExceptionHandler : IExceptionHandler
         {
             ValidationException => (StatusCodes.Status400BadRequest, "Dados inválidos."),
             ArgumentException => (StatusCodes.Status400BadRequest, exception.Message),
+            AuthenticationFailedException => (StatusCodes.Status401Unauthorized, exception.Message),
             KeyNotFoundException => (StatusCodes.Status404NotFound, exception.Message),
             InvalidOperationException => (StatusCodes.Status409Conflict, exception.Message),
             EmailDeliveryException => (StatusCodes.Status503ServiceUnavailable, exception.Message),

@@ -1,4 +1,5 @@
 using ClinicAgent.Application.Abstractions.Services;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
 namespace ClinicAgent.API.Controllers;
@@ -14,6 +15,7 @@ public sealed class DevController : ControllerBase
 
     // Envia um e-mail de teste para conferir se o Gmail está configurado.
     [HttpPost("test-email")]
+    [AllowAnonymous]
     [ProducesResponseType(typeof(TestEmailResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
     public async Task<ActionResult<TestEmailResponse>> TestEmail(

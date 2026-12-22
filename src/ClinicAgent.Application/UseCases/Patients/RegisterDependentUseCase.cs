@@ -7,6 +7,7 @@ using FluentValidation;
 namespace ClinicAgent.Application.UseCases.Patients;
 
 public sealed record RegisterDependentCommand(
+    Guid ClinicId,
     Guid GuardianContactId,
     string FirstName,
     string LastName,
@@ -49,7 +50,15 @@ public class RegisterDependentUseCase
             ?? throw new KeyNotFoundException("Contato não encontrado.");
 
         // O responsável precisa ter o próprio cadastro adulto e com e-mail confirmado.
-        var authorized = await _authorizationRepository.ListAuthorizedPatientsAsync(contact.ContactId);
+        var authorized = (await _authorizationRepository.ListAuthorizedPatientsAsync(contact.ContactId))
+            .Where(p => p.ClinicId == command.ClinicId)
+            .ToList();
+
+        // Contato sem paciente nesta clínica: mesmo erro de contato inexistente, para não revelar
+        // que ele é usado em outra clínica.
+        if (authorized.Count == 0)
+            throw new KeyNotFoundException("Contato não encontrado.");
+
         var nowUtc = _timeProvider.GetUtcNow().UtcDateTime;
         var today = DateOnly.FromDateTime(nowUtc);
 
@@ -60,7 +69,7 @@ public class RegisterDependentUseCase
         var cpf = Cpf.Normalize(command.Cpf);
         var cpfHmac = _cpfProtector.ComputeHmac(cpf);
 
-        if (await _patientRepository.GetByCpfHmacAsync(cpfHmac) is not null)
+        if (await _patientRepository.GetByCpfHmacAsync(command.ClinicId, cpfHmac) is not null)
             throw new InvalidOperationException(
                 "Este CPF já possui cadastro. Se precisar de ajuda, fale com a clínica.");
 
@@ -70,6 +79,7 @@ public class RegisterDependentUseCase
             cpfHmac,
             _cpfProtector.Encrypt(cpf));
 
+        dependent.AssignToClinic(command.ClinicId);
         dependent.SetBirthDate(command.BirthDate, today);
         dependent.AcceptPrivacyNotice(nowUtc);
 

@@ -1,15 +1,20 @@
+using ClinicAgent.API.Security;
 using ClinicAgent.Application.Abstractions.Persistence;
+using ClinicAgent.Application.Abstractions.Security;
 using ClinicAgent.Application.Assistant;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
 namespace ClinicAgent.API.Controllers;
 
 // Rotas de demonstração do assistente, disponíveis só em desenvolvimento.
-// A API ainda não tem autenticação, então NÃO existe rota pública de chat: aqui o contato é sempre o
-// telefone de demonstração da configuração (Assistant:DemoContactPhone), nunca um valor enviado pelo
-// cliente. O corpo da requisição não tem telefone, contato, clínica nem id de conversa.
+// O chat é anônimo porque quem conversa é o paciente, que não tem login. O contato é sempre o telefone de
+// demonstração da configuração (Assistant:DemoContactPhone), nunca um valor enviado pelo cliente: o corpo
+// da requisição não tem telefone, contato, clínica nem id de conversa.
+// As rotas de conversas são da equipe: exigem login e só alcançam a clínica do token.
 [ApiController]
 [Route("api/dev")]
+[Authorize(Policy = ClinicPolicies.Staff)]
 public sealed class DevAssistantController : ControllerBase
 {
     public sealed record ChatRequest(string Message, string? MessageId);
@@ -25,9 +30,6 @@ public sealed class DevAssistantController : ControllerBase
 
     public sealed record HumanConversationMessage(string Role, string Content, DateTime CreatedAt);
 
-    // Sem login na API, "quem devolveu" é informado aqui e gravado como veio (ver README, limitações).
-    public sealed record ReturnToAssistantRequest(string ReturnedBy);
-
     private const int MessagesShownToClinic = 10;
 
     private readonly IWebHostEnvironment _environment;
@@ -39,6 +41,8 @@ public sealed class DevAssistantController : ControllerBase
 
     // Conversa com o assistente como o contato de demonstração.
     [HttpPost("chat")]
+    [AllowAnonymous]
+    [SystemDataScope]
     [ProducesResponseType(typeof(ChatResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
@@ -75,13 +79,13 @@ public sealed class DevAssistantController : ControllerBase
     [HttpGet("conversations/human")]
     [ProducesResponseType(typeof(IReadOnlyList<HumanConversationResponse>), StatusCodes.Status200OK)]
     public async Task<ActionResult<IReadOnlyList<HumanConversationResponse>>> ListHumanConversations(
-        [FromServices] AssistantOptions options,
+        [FromServices] ICurrentUser currentUser,
         [FromServices] IConversationRepository repository)
     {
         if (!_environment.IsDevelopment())
             return NotFound();
 
-        var conversations = await repository.ListWithHumanAsync(options.ClinicId);
+        var conversations = await repository.ListWithHumanAsync(currentUser.ClinicId);
         var result = new List<HumanConversationResponse>();
 
         foreach (var conversation in conversations)
@@ -99,37 +103,36 @@ public sealed class DevAssistantController : ControllerBase
         return Ok(result);
     }
 
-    // A clínica terminou o atendimento e devolve a conversa para a IA.
+    // A clínica terminou o atendimento e devolve a conversa para a IA. Fica registrado o usuário logado.
     [HttpPost("conversations/{conversationId:guid}/return-to-assistant")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
-    [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> ReturnToAssistant(
         Guid conversationId,
-        [FromBody] ReturnToAssistantRequest request,
-        [FromServices] AssistantOptions options,
+        [FromServices] ICurrentUser currentUser,
         [FromServices] ReturnConversationToAssistantUseCase useCase)
     {
         if (!_environment.IsDevelopment())
             return NotFound();
 
-        await useCase.ExecuteAsync(options.ClinicId, conversationId, request.ReturnedBy);
+        await useCase.ExecuteAsync(currentUser.ClinicId, conversationId, currentUser.Name);
         return NoContent();
     }
 
     // Exclusão do histórico a pedido do paciente (LGPD).
     [HttpDelete("conversations/{conversationId:guid}")]
+    [Authorize(Policy = ClinicPolicies.ClinicAdmin)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> DeleteConversation(
         Guid conversationId,
-        [FromServices] AssistantOptions options,
+        [FromServices] ICurrentUser currentUser,
         [FromServices] DeleteConversationUseCase useCase)
     {
         if (!_environment.IsDevelopment())
             return NotFound();
 
-        await useCase.ExecuteAsync(options.ClinicId, conversationId);
+        await useCase.ExecuteAsync(currentUser.ClinicId, conversationId);
         return NoContent();
     }
 }

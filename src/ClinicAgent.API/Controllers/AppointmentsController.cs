@@ -1,12 +1,15 @@
 using ClinicAgent.API.DTOs.Appointments;
+using ClinicAgent.API.Security;
 using ClinicAgent.Application.Abstractions.Persistence;
 using ClinicAgent.Application.UseCases.Appointments;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
 namespace ClinicAgent.API.Controllers;
 
 [ApiController]
 [Route("api/appointments")]
+[Authorize(Policy = ClinicPolicies.Staff)]
 public sealed class AppointmentsController : ControllerBase
 {
     [HttpGet("{appointmentId:guid}")]

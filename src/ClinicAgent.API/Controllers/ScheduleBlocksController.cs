@@ -1,11 +1,14 @@
 using ClinicAgent.API.DTOs.Schedule;
+using ClinicAgent.API.Security;
 using ClinicAgent.Application.UseCases.Schedule;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
 namespace ClinicAgent.API.Controllers;
 
 [ApiController]
 [Route("api/schedule-blocks")]
+[Authorize(Policy = ClinicPolicies.ClinicAdmin)]
 public sealed class ScheduleBlocksController : ControllerBase
 {
     // Bloqueia um período (ex.: o dia inteiro), cancela as consultas e avisa os pacientes.

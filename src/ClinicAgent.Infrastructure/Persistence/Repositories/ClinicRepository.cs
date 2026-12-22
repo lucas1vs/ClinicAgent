@@ -17,6 +17,9 @@ public class ClinicRepository : IClinicRepository
     public async Task<Clinic?> GetByIdAsync(Guid clinicId) =>
         await _context.Clinics.FirstOrDefaultAsync(c => c.ClinicId == clinicId);
 
+    public async Task<Clinic?> GetByPhoneNumberAsync(string phoneNumber) =>
+        await _context.Clinics.FirstOrDefaultAsync(c => c.PhoneNumber == phoneNumber);
+
     public async Task AddAsync(Clinic clinic) =>
         await _context.Clinics.AddAsync(clinic);
 

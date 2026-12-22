@@ -1,7 +1,9 @@
 using ClinicAgent.Application.Assistant;
 using ClinicAgent.Application.Services.Scheduling;
 using ClinicAgent.Application.UseCases.Appointments;
+using ClinicAgent.Application.UseCases.Auth;
 using ClinicAgent.Application.UseCases.Clinics;
+using ClinicAgent.Application.UseCases.ClinicUsers;
 using ClinicAgent.Application.UseCases.Jobs;
 using ClinicAgent.Application.UseCases.Patients;
 using ClinicAgent.Application.UseCases.Professionals;
@@ -32,6 +34,22 @@ public static class DependencyInjection
         // Clinic Use Cases
         services.AddScoped<CreateClinicUseCase>();
         services.AddScoped<UpdateClinicUseCase>();
+        services.AddScoped<RegisterClinicUseCase>();
+
+        // Login e sessões
+        services.AddScoped<LoginUseCase>();
+        services.AddScoped<RefreshSessionUseCase>();
+        services.AddScoped<ValidateSessionUseCase>();
+        services.AddScoped<LogoutUseCase>();
+        services.AddScoped<ChangePasswordUseCase>();
+        services.AddScoped<PurgeExpiredSessionsUseCase>();
+
+        // Equipe da clínica
+        services.AddScoped<CreateClinicUserUseCase>();
+        services.AddScoped<AssociateClinicUserUseCase>();
+        services.AddScoped<ChangeClinicUserRoleUseCase>();
+        services.AddScoped<DeactivateClinicUserUseCase>();
+        services.AddScoped<BootstrapAdminUseCase>();
 
         // Service Use Cases
         services.AddScoped<CreateServiceUseCase>();

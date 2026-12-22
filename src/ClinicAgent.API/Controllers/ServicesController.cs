@@ -1,12 +1,15 @@
 using ClinicAgent.API.DTOs.Services;
+using ClinicAgent.API.Security;
 using ClinicAgent.Application.Abstractions.Persistence;
 using ClinicAgent.Application.UseCases.Services;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
 namespace ClinicAgent.API.Controllers;
 
 [ApiController]
 [Route("api/services")]
+[Authorize(Policy = ClinicPolicies.Staff)]
 public sealed class ServicesController : ControllerBase
 {
     [HttpGet("{serviceId:guid}")]
@@ -22,6 +25,7 @@ public sealed class ServicesController : ControllerBase
     }
 
     [HttpPut("{serviceId:guid}")]
+    [Authorize(Policy = ClinicPolicies.ClinicAdmin)]
     [ProducesResponseType(typeof(ServiceResponse), StatusCodes.Status200OK)]
     public async Task<ActionResult<ServiceResponse>> Update(
         Guid serviceId,

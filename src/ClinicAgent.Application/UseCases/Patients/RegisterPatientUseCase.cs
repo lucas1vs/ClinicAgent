@@ -7,6 +7,7 @@ using FluentValidation;
 namespace ClinicAgent.Application.UseCases.Patients;
 
 public sealed record RegisterPatientCommand(
+    Guid ClinicId,
     string PhoneNumber,
     string FirstName,
     string LastName,
@@ -73,8 +74,8 @@ public class RegisterPatientUseCase
         var cpf = Cpf.Normalize(command.Cpf);
         var cpfHmac = _cpfProtector.ComputeHmac(cpf);
 
-        // Um CPF só pode ter um cadastro. Não dizemos de quem é, para não expor dados.
-        if (await _patientRepository.GetByCpfHmacAsync(cpfHmac) is not null)
+        // Um CPF só pode ter um cadastro por clínica. Não dizemos de quem é, para não expor dados.
+        if (await _patientRepository.GetByCpfHmacAsync(command.ClinicId, cpfHmac) is not null)
             throw new InvalidOperationException(
                 "Este CPF já possui cadastro. Se precisar de ajuda, fale com a clínica.");
 
@@ -87,6 +88,7 @@ public class RegisterPatientUseCase
             cpfHmac,
             _cpfProtector.Encrypt(cpf));
 
+        patient.AssignToClinic(command.ClinicId);
         patient.SetEmail(command.Email);
         patient.AcceptPrivacyNotice(nowUtc);
 

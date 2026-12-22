@@ -1,6 +1,7 @@
 using ClinicAgent.Application.Abstractions.Services;
 using ClinicAgent.Application.UseCases.Patients;
 using ClinicAgent.Application.Validators;
+using ClinicAgent.Domain.Entities;
 using ClinicAgent.Infrastructure.Persistence.Context;
 using ClinicAgent.Infrastructure.Persistence.Repositories;
 using ClinicAgent.Infrastructure.Services.Security;
@@ -55,8 +56,15 @@ public sealed class PatientRegistrationTestContext : IAsyncDisposable
         _database = database;
     }
 
-    public static async Task<PatientRegistrationTestContext> CreateAsync() =>
-        new(await SqliteTestDatabase.CreateAsync());
+    public Clinic Clinic { get; } = new("Clínica Bem Estar", "+5511000000000", "Rua A, 100");
+
+    public static async Task<PatientRegistrationTestContext> CreateAsync()
+    {
+        var context = new PatientRegistrationTestContext(await SqliteTestDatabase.CreateAsync());
+        context.Context.Add(context.Clinic);
+        await context.Context.SaveChangesAsync();
+        return context;
+    }
 
     public RegisterPatientUseCase Register => new(
         new PatientRepository(Context),
@@ -90,7 +98,8 @@ public sealed class PatientRegistrationTestContext : IAsyncDisposable
         new PatientValidator(),
         Time);
 
-    public static RegisterPatientCommand MariaCommand(bool privacy = true, string cpf = "529.982.247-25") => new(
+    public RegisterPatientCommand MariaCommand(bool privacy = true, string cpf = "529.982.247-25") => new(
+        Clinic.ClinicId,
         "+5511999999999", "Maria", "Silva", cpf, "Maria@Email.com", new DateOnly(1990, 5, 10), privacy);
 
     public ValueTask DisposeAsync() => _database.DisposeAsync();

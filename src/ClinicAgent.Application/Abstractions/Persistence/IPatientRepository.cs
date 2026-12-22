@@ -6,7 +6,8 @@ public interface IPatientRepository
 {
     Task<Patient?> GetByIdAsync(Guid patientId);
 
-    Task<Patient?> GetByCpfHmacAsync(string cpfHmac);
+    // O CPF é único dentro de cada clínica.
+    Task<Patient?> GetByCpfHmacAsync(Guid clinicId, string cpfHmac);
 
     Task AddAsync(Patient patient);
 

@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      # Senha sorteada a cada execução; o servidor some junto com a máquina do CI.
+      - name: Iniciar SQL Server
+        run: |
+          password="Ci-$(openssl rand -hex 16)-A1"
+          echo "::add-mask::$password"
+          docker run -d --name sqlserver -e ACCEPT_EULA=Y -e MSSQL_SA_PASSWORD="$password" \
+            -p 127.0.0.1:1433:1433 mcr.microsoft.com/mssql/server:2022-latest
+          echo "SQLSERVER_TEST_CONNECTION=Server=127.0.0.1,1433;User Id=sa;Password=$password;TrustServerCertificate=True" >> "$GITHUB_ENV"
+          for _ in $(seq 60); do
+            if docker logs sqlserver 2>&1 | grep -q "SQL Server is now ready for client connections"; then exit 0; fi
+            sleep 2
+          done
+          docker logs sqlserver
+          exit 1
+
+      - name: Build
+        run: dotnet build ClinicAgent.sln --configuration Release
+
+      # Inclui os cenários de SQL Server real: no CI eles nunca são pulados.
+      - name: Testes
+        run: dotnet test ClinicAgent.sln --configuration Release --no-build --logger "console;verbosity=normal"
+
+      - name: Modelo sem migration pendente
+        run: |
+          dotnet tool install dotnet-ef --version 10.0.16 --tool-path "$RUNNER_TEMP/tools"
+          "$RUNNER_TEMP/tools/dotnet-ef" migrations has-pending-model-changes --no-build --configuration Release \
+            --project src/ClinicAgent.Infrastructure --startup-project src/ClinicAgent.API

@@ -27,8 +27,14 @@ public class PatientConfiguration : IEntityTypeConfiguration<Patient>
             .IsRequired()
             .HasMaxLength(64);
 
-        builder.HasIndex(p => p.CpfHmac)
+        // CPF único por clínica: uma clínica não descobre que o CPF existe em outra.
+        builder.HasIndex(p => new { p.ClinicId, p.CpfHmac })
             .IsUnique();
+
+        builder.HasOne<Clinic>()
+            .WithMany()
+            .HasForeignKey(p => p.ClinicId)
+            .OnDelete(DeleteBehavior.Restrict);
 
         builder.Property(p => p.CpfEncrypted)
             .IsRequired()

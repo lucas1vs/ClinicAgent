@@ -1,10 +1,10 @@
 using System.Net;
 using System.Net.Http.Json;
-using ClinicAgent.API.DTOs.Clinics;
 using ClinicAgent.API.DTOs.GoogleCalendar;
 using ClinicAgent.API.DTOs.Professionals;
 using ClinicAgent.Application.Abstractions.Persistence;
 using ClinicAgent.Application.Abstractions.Services;
+using ClinicAgent.Infrastructure.Persistence.Context;
 using ClinicAgent.Infrastructure.Services.Calendar;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
@@ -63,27 +63,32 @@ public sealed class FakeGoogleAuthorization : IGoogleCalendarAuthorization
     }
 }
 
-public class GoogleCalendarConnectionTests : IClassFixture<GoogleCalendarApiFactory>
+public class GoogleCalendarConnectionTests : IClassFixture<GoogleCalendarApiFactory>, IAsyncLifetime
 {
     private readonly GoogleCalendarApiFactory _factory;
-    private readonly HttpClient _client;
+    private StaffLogin _admin = null!;
+    private HttpClient _client = null!;
+
+    // O navegador que volta do Google não tem token.
+    private readonly HttpClient _browser;
 
     public GoogleCalendarConnectionTests(GoogleCalendarApiFactory factory)
     {
         _factory = factory;
-        _client = factory.CreateClient();
+        _browser = factory.CreateClient();
     }
+
+    public async Task InitializeAsync()
+    {
+        _admin = await _factory.CreateClinicAsync();
+        _client = _admin.Client;
+    }
+
+    public Task DisposeAsync() => Task.CompletedTask;
 
     private async Task<Guid> CreateProfessionalAsync()
     {
-        var clinic = (await (await _client.PostAsJsonAsync("/api/clinics", new
-        {
-            name = "Clínica Google",
-            phoneNumber = "+55110000" + Random.Shared.Next(10000, 99999),
-            address = "Rua A, 100"
-        })).Content.ReadFromJsonAsync<ClinicResponse>())!;
-
-        var professional = (await (await _client.PostAsJsonAsync($"/api/clinics/{clinic.ClinicId}/professionals", new
+        var professional = (await (await _client.PostAsJsonAsync($"/api/clinics/{_admin.ClinicId}/professionals", new
         {
             firstName = "Ana",
             lastName = "Souza",
@@ -113,7 +118,7 @@ public class GoogleCalendarConnectionTests : IClassFixture<GoogleCalendarApiFact
         var professionalId = await CreateProfessionalAsync();
         var state = await GetStateAsync(professionalId);
 
-        var callback = await _client.GetAsync(
+        var callback = await _browser.GetAsync(
             $"/api/google-calendar/callback?code=abc&state={Uri.EscapeDataString(state)}");
         var html = await callback.Content.ReadAsStringAsync();
 
@@ -128,7 +133,7 @@ public class GoogleCalendarConnectionTests : IClassFixture<GoogleCalendarApiFact
         Assert.Equal("dona@clinica.com", status.GoogleAccountEmail);
         Assert.Equal("primary", status.GoogleCalendarId);
 
-        using (var scope = _factory.Services.CreateScope())
+        using (var scope = _factory.Services.CreateSystemScope())
         {
             var connection = await scope.ServiceProvider
                 .GetRequiredService<IGoogleCalendarConnectionRepository>()
@@ -141,7 +146,7 @@ public class GoogleCalendarConnectionTests : IClassFixture<GoogleCalendarApiFact
         }
 
         // Reconectar troca o acesso sem criar outra conexão.
-        var again = await _client.GetAsync(
+        var again = await _browser.GetAsync(
             $"/api/google-calendar/callback?code=def&state={Uri.EscapeDataString(await GetStateAsync(professionalId))}");
         Assert.Equal(HttpStatusCode.OK, again.StatusCode);
 
@@ -163,7 +168,7 @@ public class GoogleCalendarConnectionTests : IClassFixture<GoogleCalendarApiFact
     {
         var professionalId = await CreateProfessionalAsync();
 
-        var callback = await _client.GetAsync(
+        var callback = await _browser.GetAsync(
             $"/api/google-calendar/callback?code=abc&state={professionalId}");
 
         Assert.Equal(HttpStatusCode.BadRequest, callback.StatusCode);
@@ -177,7 +182,7 @@ public class GoogleCalendarConnectionTests : IClassFixture<GoogleCalendarApiFact
     [Fact]
     public async Task Callback_WhenClinicCancels_ShouldExplain()
     {
-        var callback = await _client.GetAsync("/api/google-calendar/callback?error=access_denied&state=x");
+        var callback = await _browser.GetAsync("/api/google-calendar/callback?error=access_denied&state=x");
 
         Assert.Equal(HttpStatusCode.BadRequest, callback.StatusCode);
         Assert.Contains("cancelou", await callback.Content.ReadAsStringAsync());
@@ -189,7 +194,7 @@ public class GoogleCalendarConnectionTests : IClassFixture<GoogleCalendarApiFact
         var professionalId = await CreateProfessionalAsync();
         var state = await GetStateAsync(professionalId);
 
-        var callback = await _client.GetAsync(
+        var callback = await _browser.GetAsync(
             $"/api/google-calendar/callback?code=invalido&state={Uri.EscapeDataString(state)}");
 
         Assert.Equal(HttpStatusCode.BadRequest, callback.StatusCode);
@@ -216,17 +221,18 @@ public class GoogleCalendarConnectionTests : IClassFixture<GoogleCalendarApiFact
 
 public class GoogleCalendarNotConfiguredTests : IClassFixture<ApiFactory>
 {
-    private readonly HttpClient _client;
+    private readonly ApiFactory _factory;
 
     public GoogleCalendarNotConfiguredTests(ApiFactory factory)
     {
-        _client = factory.CreateClient();
+        _factory = factory;
     }
 
     [Fact]
     public async Task Connect_WithoutGoogleApp_ShouldExplain()
     {
-        var response = await _client.GetAsync($"/api/professionals/{Guid.NewGuid()}/google-calendar/connect");
+        var admin = await _factory.CreateClinicAsync();
+        var response = await admin.Client.GetAsync($"/api/professionals/{Guid.NewGuid()}/google-calendar/connect");
 
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
         Assert.Contains("ClientId", await response.Content.ReadAsStringAsync());

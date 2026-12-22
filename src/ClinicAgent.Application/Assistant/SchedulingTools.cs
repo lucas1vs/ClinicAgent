@@ -85,7 +85,8 @@ public sealed class SchedulingTools
         var patients = await _authorizationRepository.ListAuthorizedPatientsAsync(_session.ContactId);
 
         return ToolResult<IReadOnlyList<PatientInfo>>.Ok(patients
-            .Where(p => p.IsActive)
+            // A mesma pessoa pode ter outro cadastro em outra clínica, com o mesmo telefone.
+            .Where(p => p.IsActive && p.ClinicId == _session.ClinicId)
             .Select(p => new PatientInfo(p.PatientId, $"{p.FirstName} {p.LastName}"))
             .ToList());
     }
