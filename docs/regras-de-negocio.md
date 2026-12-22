@@ -30,7 +30,8 @@ Quando uma regra mudar, atualize este arquivo no mesmo PR que muda o código.
 - **Antecedência máxima:** 30 dias.
 - **Dados obrigatórios para marcar:** nome, CPF e e-mail. O e-mail é confirmado com um código de 6 dígitos (válido por 5 minutos, até 5 tentativas erradas, reenvio a cada 1 minuto e no máximo 5 vezes) antes da primeira marcação. O paciente também recebe o convite do Google Agenda nesse e-mail.
 - **CPF:** validado pelos dígitos verificadores e único em cada clínica (a mesma pessoa em duas clínicas tem dois cadastros separados). Se o CPF já tiver cadastro, a resposta é só "fale com a clínica", sem dizer de quem é.
-- **Dependentes menores:** cadastrados pelo responsável já confirmado, sem e-mail próprio. Dependentes adultos aprovam pelo próprio WhatsApp (entra com a integração do WhatsApp).
+- **Aceite do aviso de privacidade:** não é exigido para marcar, e marcar não vale como aceite (seção 12).
+- **Dependentes menores:** cadastrados com o responsável legal já confirmado, sem e-mail próprio. Dependentes adultos aprovam pelo próprio WhatsApp (entra com a integração do WhatsApp).
 - O CPF é guardado criptografado, com HMAC para busca, como já está no domínio.
 - **Reserva temporária:** ao escolher um horário, a consulta nasce como `Pending` e o horário fica reservado por **30 minutos** aguardando a confirmação do paciente na conversa.
   - Se o paciente confirma, a consulta vira `Confirmed`.
@@ -67,6 +68,10 @@ Para quando o profissional tiver um imprevisto e não puder atender.
 
 - Um **titular** (pai, mãe ou responsável) pode cadastrar dependentes e marcar consultas para eles pelo próprio WhatsApp.
 - **Dependente menor de idade:** não precisa de aprovação.
+- **Responsável legal** (`PatientGuardianship`): é uma informação própria, separada da autorização para marcar. Quem pode marcar para um menor não é, só por isso, responsável legal por ele.
+  - Informado no cadastro do dependente, com a relação (`Parent` ou `LegalGuardian`), ou depois, para menores já cadastrados.
+  - Precisa ser um paciente adulto, com e-mail confirmado, da mesma clínica e dono do telefone usado no cadastro. O menor tem um responsável só, e ele não é trocado por rota (409).
+  - Cadastros antigos não têm responsável: o sistema não presume quem é.
 - **Dependente adulto:** precisa aprovar o vínculo pelo próprio WhatsApp (`PatientContactAuthorization`: `Pending` → `Authorized`, `Rejected` ou `Revoked`).
 - Não existe plano comercial ou desconto para família no MVP; é só a funcionalidade de dependentes.
 
@@ -100,10 +105,50 @@ Também passa para a clínica, sem depender da IA, quando o paciente pede a excl
 
 ## 12. Privacidade (LGPD)
 
-- Dados de saúde são sensíveis. Na primeira conversa, antes de pedir o CPF, a IA envia o aviso abaixo e só continua se o paciente aceitar. O aceite fica registrado com data e hora.
+O CPF não aparece em logs nem nas mensagens enviadas à IA. Pedido de exclusão de dados: a IA registra e passa para a clínica, que conclui manualmente.
 
-  > Para agendar, vou precisar do seu nome, CPF e e-mail. Esses dados são usados só para identificar você e organizar seus atendimentos na {nome da clínica}, e ficam guardados com segurança. Você pode pedir a qualquer momento para ver, corrigir ou apagar seus dados. Podemos continuar?
-- **O aceite vale para uma clínica só**, a que o aviso cita. A mesma pessoa em outra clínica precisa aceitar o aviso dela.
-- O CPF não aparece em logs nem nas mensagens enviadas à IA.
-- Pedido de exclusão de dados: a IA registra e passa para a clínica, que conclui manualmente.
-- **Etapa atual do assistente:** ele não pede CPF, nome nem e-mail (não há cadastro pelo canal), então o aviso acima ainda não é enviado; ele entra junto com o cadastro pelo canal. Como o paciente pode mandar dados por conta própria, CPF, e-mail e telefone são removidos das mensagens antes de gravar e antes de enviar à IA. O histórico de conversas (inclusive as que estão com a clínica) é apagado depois de 180 dias sem mensagens (configurável) ou a pedido, sempre por inteiro.
+O assistente ainda não coleta cadastro pela conversa. Como o paciente pode mandar dados por conta própria, CPF, e-mail e telefone são removidos das mensagens antes de gravar e antes de enviar à IA. O histórico de conversas (inclusive as que estão com a clínica) é apagado depois de 180 dias sem mensagens (configurável) ou a pedido, sempre por inteiro.
+
+### Aviso por clínica, com versões
+
+- Cada clínica tem o **próprio aviso**. O administrador publica o texto, e o sistema dá o número da versão, a data e o hash (SHA-256) do conteúdo.
+- **Uma versão publicada não muda.** Alterar o texto é publicar outra versão. Só uma fica vigente, e as anteriores ficam guardadas.
+- Se o texto de uma versão for alterado direto no banco, o hash não confere: ela deixa de ser apresentada e de aceitar respostas, e aparece com `contentIntact: false`. Na consulta da equipe os pacientes ficam como `NoticeCompromised`, inclusive quem já tinha aceitado: é um problema do aviso, não uma resposta do paciente. O histórico não muda, e a saída é publicar uma nova versão.
+- Nenhum aviso é criado sozinho. **Enquanto a clínica não publicar o primeiro, nada é apresentado** e os pacientes aparecem sem aviso (`NoNotice`).
+- Texto sugerido, para a clínica revisar e completar antes de publicar:
+
+  > A {nome da clínica} usa seu nome, CPF, e-mail e telefone para identificar você e organizar seus atendimentos. Os dados ficam guardados com segurança. Você pode pedir a qualquer momento para ver, corrigir ou apagar seus dados.
+
+### Manifestação do paciente
+
+- **Só o paciente, ou o responsável legal do menor, aceita**, respondendo na conversa. A recepção e o administrador não registram aceite por ninguém, e cadastrar um paciente não cria aceite.
+- O sistema anexa o texto oficial à resposta do assistente quando falta o aceite da versão vigente, e guarda que o apresentou. Se a conversa parar, a resposta vale quando o paciente voltar.
+- **Aceite explícito:** "Li e aceito", "Eu aceito o aviso" e frases equivalentes de uma lista fechada. Só "aceito" ou "não aceito" vale apenas logo depois do aviso ou do lembrete, e se a mensagem tratou só disso. Se ela também ofereceu um horário, por exemplo, nada é registrado e o paciente recebe o lembrete.
+- **Resposta ambígua** ("ok", "entendi", "sim", "talvez") não registra nada. Se veio logo depois do aviso, o paciente recebe um lembrete de como responder.
+- **Recusa** ("Não aceito o aviso") não gera aceite. O aviso não é mostrado de novo por conta própria, e o paciente pode pedir para vê-lo e mudar de ideia. Cada recusa vira um registro próprio: uma nova apresentação, outra recusa ou um aceite posterior não a apaga.
+- **O que fica registrado, no aceite e na recusa:** clínica, paciente, versão e hash do aviso, data e hora em UTC, quem respondeu e a relação com o paciente, canal e evidência (a frase do paciente, os ids da mensagem do aviso e da resposta, e um HMAC da mensagem original). O registro nunca é alterado e continua existindo depois que a conversa é apagada.
+- **O aceite vale para uma clínica e uma versão.** Uma versão nova deixa o paciente pendente de novo, sem apagar o aceite anterior.
+- **Não impede marcar.** Sem aceite o paciente marca normalmente e continua pendente. Marcar ou confirmar uma consulta não é aceite.
+
+### Quem responde
+
+- Quem responde é o adulto dono do telefone da conversa (o telefone com que ele foi cadastrado). Ele responde por si e pelos menores de quem é o responsável legal, com um registro para cada um.
+- Outro adulto que só tem autorização para marcar não responde pelo menor.
+- Se dois adultos foram cadastrados com o mesmo telefone, não dá para saber quem escreveu: ninguém é presumido, o aviso não é apresentado, e todos continuam pendentes.
+  - O paciente recebe uma explicação, uma vez por versão do aviso, de que a clínica precisa confirmar a qual cadastro o atendimento pertence. A mensagem não cita nomes nem outros cadastros, e ele continua podendo marcar.
+  - Se ele responder ao aviso ou pedir para vê-lo, a conversa vai para a equipe. O mesmo vale quando o telefone não é o de nenhum adulto cadastrado.
+- Menor sem responsável legal informado continua pendente.
+
+### Consulta pela equipe
+
+Administrador e recepcionista veem, só da própria clínica: a situação de cada paciente (`Accepted`, `Pending`, `NoNotice` ou `NoticeCompromised`), o detalhe de cada um e a lista de pendentes. O detalhe separa três informações:
+
+- **Situação** (`status`): se há aceite válido da versão vigente.
+- **Última solicitação** (`lastRequest`): quando o aviso foi apresentado pela última vez, em qual versão, e se espera resposta (`Awaiting`), foi aceita ou recusada.
+- **Histórico** (`history`): todos os aceites (`Acceptance`) e recusas (`Refusal`), do mais antigo para o mais novo, com data, versão, quem respondeu e evidência. Uma recusa no histórico não é o estado atual.
+
+Com o aviso vigente adulterado, a lista de pendentes responde 409 até a clínica publicar uma nova versão. As rotas estão no [README](../README.md#aviso-de-privacidade).
+
+### Registros antigos
+
+A coluna `Patients.PrivacyAcceptedAt` guardava só uma data, preenchida no cadastro pela equipe. Ela não diz qual texto foi mostrado, quem respondeu nem como, então é um **registro legado não comprovado**: a data é mantida e aparece como `unprovenLegacyRecordAt`, mas não vale como aceite, não foi convertida em um, e o paciente fica pendente até responder.

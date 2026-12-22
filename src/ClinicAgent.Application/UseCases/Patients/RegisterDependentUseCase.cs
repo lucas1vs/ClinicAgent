@@ -1,6 +1,7 @@
 using ClinicAgent.Application.Abstractions.Persistence;
 using ClinicAgent.Application.Abstractions.Services;
 using ClinicAgent.Domain.Entities;
+using ClinicAgent.Domain.Enums;
 using ClinicAgent.Domain.ValueObjects;
 using FluentValidation;
 
@@ -8,7 +9,9 @@ namespace ClinicAgent.Application.UseCases.Patients;
 
 public sealed record RegisterDependentCommand(
     Guid ClinicId,
+    Guid GuardianPatientId,
     Guid GuardianContactId,
+    PatientRelationship Relationship,
     string FirstName,
     string LastName,
     string Cpf,
@@ -16,12 +19,15 @@ public sealed record RegisterDependentCommand(
 
 // Um responsável com cadastro confirmado registra um filho menor de idade.
 // O dependente fica autorizado para o número do responsável e não precisa de e-mail próprio.
+// O responsável legal é um cadastro específico, nunca "algum adulto com este telefone". O aceite do aviso de
+// privacidade não é herdado: o responsável responde pelo dependente na conversa.
 // Dependentes adultos precisam aprovar pelo próprio WhatsApp e entram junto com essa integração.
 public class RegisterDependentUseCase
 {
     private readonly IPatientRepository _patientRepository;
     private readonly IContactRepository _contactRepository;
     private readonly IPatientContactAuthorizationRepository _authorizationRepository;
+    private readonly IPrivacyRepository _privacyRepository;
     private readonly ICpfProtector _cpfProtector;
     private readonly IValidator<Patient> _validator;
     private readonly TimeProvider _timeProvider;
@@ -30,6 +36,7 @@ public class RegisterDependentUseCase
         IPatientRepository patientRepository,
         IContactRepository contactRepository,
         IPatientContactAuthorizationRepository authorizationRepository,
+        IPrivacyRepository privacyRepository,
         ICpfProtector cpfProtector,
         IValidator<Patient> validator,
         TimeProvider timeProvider)
@@ -37,6 +44,7 @@ public class RegisterDependentUseCase
         _patientRepository = patientRepository;
         _contactRepository = contactRepository;
         _authorizationRepository = authorizationRepository;
+        _privacyRepository = privacyRepository;
         _cpfProtector = cpfProtector;
         _validator = validator;
         _timeProvider = timeProvider;
@@ -49,20 +57,24 @@ public class RegisterDependentUseCase
         var contact = await _contactRepository.GetByIdAsync(command.GuardianContactId)
             ?? throw new KeyNotFoundException("Contato não encontrado.");
 
-        // O responsável precisa ter o próprio cadastro adulto e com e-mail confirmado.
-        var authorized = (await _authorizationRepository.ListAuthorizedPatientsAsync(contact.ContactId))
-            .Where(p => p.ClinicId == command.ClinicId)
+        var authorizations = (await _authorizationRepository.ListAuthorizationsAsync(contact.ContactId))
+            .Where(a => a.Patient.ClinicId == command.ClinicId)
             .ToList();
 
         // Contato sem paciente nesta clínica: mesmo erro de contato inexistente, para não revelar
         // que ele é usado em outra clínica.
-        if (authorized.Count == 0)
+        if (authorizations.Count == 0)
             throw new KeyNotFoundException("Contato não encontrado.");
+
+        // O responsável é o cadastro informado, e o telefone tem que ser o dele próprio.
+        var guardian = authorizations
+            .SingleOrDefault(a => a.PatientId == command.GuardianPatientId && a.RequestedByContactId is null)?.Patient
+            ?? throw new KeyNotFoundException("Responsável não encontrado neste contato.");
 
         var nowUtc = _timeProvider.GetUtcNow().UtcDateTime;
         var today = DateOnly.FromDateTime(nowUtc);
 
-        if (!authorized.Any(p => p.IsEmailVerified && !p.IsMinor(today)))
+        if (!guardian.IsEmailVerified || guardian.IsMinor(today))
             throw new InvalidOperationException(
                 "Para cadastrar um dependente, o responsável precisa ter o cadastro confirmado.");
 
@@ -81,7 +93,6 @@ public class RegisterDependentUseCase
 
         dependent.AssignToClinic(command.ClinicId);
         dependent.SetBirthDate(command.BirthDate, today);
-        dependent.AcceptPrivacyNotice(nowUtc);
 
         if (!dependent.IsMinor(today))
             throw new InvalidOperationException(
@@ -93,7 +104,10 @@ public class RegisterDependentUseCase
             dependent.PatientId, contact.ContactId, contact.ContactId);
         authorization.Accept();
 
+        var guardianship = new PatientGuardianship(dependent, guardian, command.Relationship, nowUtc);
+
         await _patientRepository.AddAsync(dependent);
+        await _privacyRepository.AddGuardianshipAsync(guardianship);
         await _authorizationRepository.AddAsync(authorization);
         await _patientRepository.SaveChangesAsync();
 

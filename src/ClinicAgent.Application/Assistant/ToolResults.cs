@@ -20,6 +20,9 @@ public sealed record SlotInfo(string Start, string End);
 
 public sealed record AppointmentInfo(Guid AppointmentId, string Status, string Start, string End);
 
+// Outcome: "Aceite" ou "Recusa".
+public sealed record PrivacyManifestationInfo(string Outcome);
+
 public sealed record MyAppointmentInfo(
     Guid AppointmentId,
     string Status,

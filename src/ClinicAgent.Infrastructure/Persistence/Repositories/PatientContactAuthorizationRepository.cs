@@ -27,6 +27,22 @@ public class PatientContactAuthorizationRepository : IPatientContactAuthorizatio
             .Select(a => a.Patient)
             .ToListAsync();
 
+    public async Task<IReadOnlyList<PatientContactAuthorization>> ListAuthorizationsAsync(Guid contactId) =>
+        await _context.PatientContactAuthorizations
+            .Include(a => a.Patient)
+            .Where(a => a.ContactId == contactId && a.Status == AuthorizationStatus.Authorized)
+            .ToListAsync();
+
+    public async Task<bool> SharesOwnContactAsync(Guid guardianPatientId, Guid dependentPatientId) =>
+        await _context.PatientContactAuthorizations.AnyAsync(own =>
+            own.PatientId == guardianPatientId &&
+            own.RequestedByContactId == null &&
+            own.Status == AuthorizationStatus.Authorized &&
+            _context.PatientContactAuthorizations.Any(d =>
+                d.PatientId == dependentPatientId &&
+                d.ContactId == own.ContactId &&
+                d.Status == AuthorizationStatus.Authorized));
+
     public async Task AddAsync(PatientContactAuthorization authorization) =>
         await _context.PatientContactAuthorizations.AddAsync(authorization);
 }

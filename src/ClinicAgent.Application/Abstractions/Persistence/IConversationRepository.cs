@@ -20,6 +20,9 @@ public interface IConversationRepository
 
     Task<ConversationMessage?> GetMessageByIdAsync(Guid messageId);
 
+    // Última resposta do assistente antes desta posição da conversa.
+    Task<ConversationMessage?> GetLastAssistantMessageBeforeAsync(Guid conversationId, int sequence);
+
     Task<ConversationMessage?> GetPatientMessageByExternalIdAsync(Guid conversationId, string externalMessageId);
 
     // Resposta do assistente a uma mensagem do paciente.

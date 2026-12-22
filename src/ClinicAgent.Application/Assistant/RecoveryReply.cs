@@ -35,6 +35,12 @@ public static class RecoveryReply
         return reply.ToString();
     }
 
+    // Confirmação do aceite ou da recusa, se foi gravada nesta mensagem.
+    public static string? DescribePrivacy(IEnumerable<ToolExecution> executions) => executions
+        .Where(e => e is { ToolName: PrivacyTools.RegisterToolName, Status: ToolExecutionStatus.Succeeded, ResultJson: not null })
+        .Select(Describe)
+        .FirstOrDefault();
+
     private static string? Describe(ToolExecution execution)
     {
         using var document = JsonDocument.Parse(execution.ResultJson!);
@@ -51,6 +57,7 @@ public static class RecoveryReply
             "ConfirmarConsulta" when start is not null => $"Sua consulta de {start} está confirmada.",
             "RemarcarConsulta" when start is not null => $"Sua consulta foi remarcada para {start}.",
             "CancelarConsulta" => "Sua consulta foi cancelada.",
+            PrivacyTools.RegisterToolName => PrivacyTexts.Recorded(data),
             _ => null
         };
     }

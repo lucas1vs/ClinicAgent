@@ -26,6 +26,7 @@ public sealed class PatientsController : ControllerBase
     }
 
     // Cadastro do paciente: cria o cadastro e envia o código de confirmação por e-mail.
+    // Não registra aceite do aviso de privacidade (ver PrivacyController).
     [HttpPost("register")]
     [ProducesResponseType(typeof(RegisterPatientResponse), StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
@@ -42,8 +43,7 @@ public sealed class PatientsController : ControllerBase
             request.LastName,
             request.Cpf,
             request.Email,
-            request.BirthDate,
-            request.PrivacyNoticeAccepted));
+            request.BirthDate));
 
         return CreatedAtAction(
             nameof(GetById),
@@ -87,7 +87,9 @@ public sealed class PatientsController : ControllerBase
     {
         var dependentId = await useCase.ExecuteAsync(new RegisterDependentCommand(
             currentUser.ClinicId,
+            request.GuardianPatientId,
             request.GuardianContactId,
+            request.Relationship,
             request.FirstName,
             request.LastName,
             request.Cpf,

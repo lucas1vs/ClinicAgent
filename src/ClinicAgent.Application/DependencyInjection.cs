@@ -5,7 +5,9 @@ using ClinicAgent.Application.UseCases.Auth;
 using ClinicAgent.Application.UseCases.Clinics;
 using ClinicAgent.Application.UseCases.ClinicUsers;
 using ClinicAgent.Application.UseCases.Jobs;
+using ClinicAgent.Application.Services.Privacy;
 using ClinicAgent.Application.UseCases.Patients;
+using ClinicAgent.Application.UseCases.Privacy;
 using ClinicAgent.Application.UseCases.Professionals;
 using ClinicAgent.Application.UseCases.Schedule;
 using ClinicAgent.Application.UseCases.Services;
@@ -92,6 +94,14 @@ public static class DependencyInjection
         services.AddScoped<VerifyPatientEmailUseCase>();
         services.AddScoped<ResendPatientEmailCodeUseCase>();
         services.AddScoped<RegisterDependentUseCase>();
+        services.AddScoped<AssignGuardianUseCase>();
+
+        // Aviso de privacidade
+        services.AddScoped<PrivacyConsentService>();
+        services.AddScoped<PublishPrivacyNoticeUseCase>();
+        services.AddScoped<GetPatientPrivacyUseCase>();
+        services.AddScoped<RegisterPrivacyManifestationUseCase>();
+        services.AddScoped<PrivacyReplyComposer>();
 
         // Schedule Use Cases
         services.AddScoped<BlockScheduleUseCase>();

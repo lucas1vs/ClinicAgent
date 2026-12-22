@@ -320,9 +320,9 @@ public class HandleChatMessageUseCaseTests
         Assert.Equal(
             new[]
             {
-                "CancelarConsulta", "ConfirmarConsulta", "EncaminharParaClinica", "ListarHorariosLivres",
-                "ListarMinhasConsultas", "ListarPacientes", "ListarProfissionais", "ListarServicos",
-                "MarcarConsulta", "RemarcarConsulta"
+                "ApresentarAvisoPrivacidade", "CancelarConsulta", "ConfirmarConsulta", "EncaminharParaClinica",
+                "ListarHorariosLivres", "ListarMinhasConsultas", "ListarPacientes", "ListarProfissionais",
+                "ListarServicos", "MarcarConsulta", "RegistrarManifestacaoPrivacidade", "RemarcarConsulta"
             },
             names);
     }

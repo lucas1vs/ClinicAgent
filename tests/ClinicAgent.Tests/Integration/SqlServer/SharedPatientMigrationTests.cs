@@ -188,9 +188,15 @@ public sealed class SharedPatientMigrationTests : IDisposable
         // O aviso de privacidade cita uma clínica: o aceite fica no original e não passa para a cópia.
         // O e-mail continua confirmado, porque a prova é sobre a pessoa e não sobre a clínica.
         var copy = Assert.Single(patients, p => p.ClinicId == _a.Clinic.ClinicId);
-        Assert.Null(copy.PrivacyAcceptedAt);
+        Assert.Null(copy.LegacyPrivacyAcceptedAt);
         Assert.True(copy.IsEmailVerified);
-        Assert.All(patients.Where(p => p != copy), p => Assert.Equal(PrivacyAcceptedAt, p.PrivacyAcceptedAt));
+        Assert.All(patients.Where(p => p != copy), p => Assert.Equal(PrivacyAcceptedAt, p.LegacyPrivacyAcceptedAt));
+
+        // As datas antigas ficam guardadas, mas nenhuma vira aceite, aviso ou responsável na estrutura nova.
+        Assert.Empty(await db.PrivacyNotices.ToListAsync());
+        Assert.Empty(await db.PrivacyConsentRequests.ToListAsync());
+        Assert.Empty(await db.PrivacyAcceptances.ToListAsync());
+        Assert.Empty(await db.PatientGuardianships.ToListAsync());
 
         // Voltar uma migration não desfaz dados; aplicar de novo não duplica nada.
         await _factory.Database.MigrateAsync(PatientsAssigned);
@@ -209,15 +215,16 @@ public sealed class SharedPatientMigrationTests : IDisposable
         await using var db = _factory.Database.CreateContext();
         var again = new Patient("Maria", "Silva", _cpf.ComputeHmac(Cpf), _cpf.Encrypt(Cpf));
         again.AssignToClinic(_a.Clinic.ClinicId);
-        again.AcceptPrivacyNotice(PrivacyAcceptedAt.AddDays(5));
         db.Add(again);
         await db.SaveChangesAsync();
+        await db.Database.ExecuteSqlAsync(
+            $"UPDATE Patients SET PrivacyAcceptedAt = {PrivacyAcceptedAt.AddDays(5)} WHERE PatientId = {again.PatientId}");
 
         await _factory.Database.MigrateAsync();
 
         Assert.Equal(3, await db.Patients.CountAsync());
         Assert.Equal(PrivacyAcceptedAt.AddDays(5), await db.Patients.Where(p => p.PatientId == again.PatientId)
-            .Select(p => p.PrivacyAcceptedAt).SingleAsync()); // o aceite dado a A continua
+            .Select(p => p.LegacyPrivacyAcceptedAt).SingleAsync()); // o registro antigo de A continua
         Assert.Equal([again.PatientId], await db.Appointments
             .Where(a => a.Professional.ClinicId == _a.Clinic.ClinicId).Select(a => a.PatientId).Distinct().ToListAsync());
         Assert.Equal((2, 1, true, true), await SeenByClinicAAsync());

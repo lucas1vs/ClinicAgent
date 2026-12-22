@@ -98,8 +98,7 @@ public class ClinicIsolationTests : IClassFixture<GoogleCalendarApiFactory>, IAs
             lastName = "Silva",
             cpf,
             email = "maria@email.com",
-            birthDate = "1990-05-10",
-            privacyNoticeAccepted = true
+            birthDate = "1990-05-10"
         });
 
     private static Task<HttpResponseMessage> BookAsync(
@@ -141,8 +140,13 @@ public class ClinicIsolationTests : IClassFixture<GoogleCalendarApiFactory>, IAs
             ("GET", $"{professional}/availability?serviceId={c.ServiceId}&from={day}&to={day}", null),
             ("GET", $"{professional}/appointments?from={from}&to={to}", null),
             ("GET", $"/api/patients/{c.Patient.PatientId}", null),
+            ("GET", $"/api/patients/{c.Patient.PatientId}/privacy", null),
+            ("GET", $"{clinic}/privacy-notices", null),
+            ("GET", $"{clinic}/privacy-pending", null),
             ("GET", appointment, null),
             ("PUT", clinic, new { name = "Invadida", phoneNumber = "+5511900000009", address = "Rua X" }),
+            ("POST", $"{clinic}/privacy-notices", new { content = "Aviso do invasor" }),
+            ("PUT", $"/api/patients/{c.Patient.PatientId}/guardian", new { guardianPatientId = c.Patient.PatientId, relationship = "Parent" }),
             ("POST", $"{clinic}/services", service),
             ("POST", $"{clinic}/professionals", person),
             ("POST", $"{clinic}/users", new { email = "novo@x.com", fullName = "Novo", password = ApiFactory.Password, role = "ClinicAdmin" }),
@@ -180,6 +184,7 @@ public class ClinicIsolationTests : IClassFixture<GoogleCalendarApiFactory>, IAs
         Appointments = await db.Appointments.Where(x => x.ProfessionalId == c.ProfessionalId).Select(x => new { x.AppointmentId, x.Status, x.StartAt }).ToListAsync(),
         Blocks = await db.ScheduleBlocks.CountAsync(x => x.ProfessionalId == c.ProfessionalId),
         Patients = await db.Patients.Where(x => x.ClinicId == c.Admin.ClinicId).Select(x => x.PatientId).ToListAsync(),
+        Notices = await db.PrivacyNotices.CountAsync(x => x.ClinicId == c.Admin.ClinicId),
         Users = await db.ClinicMemberships.Where(x => x.ClinicId == c.Admin.ClinicId).OrderBy(x => x.CreatedAt).Select(x => new { x.UserId, x.Role, x.IsActive }).ToListAsync()
     }));
 
@@ -268,7 +273,7 @@ public class ClinicIsolationTests : IClassFixture<GoogleCalendarApiFactory>, IAs
         Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsJsonAsync("/api/patients/resend-email-code",
             new { emailVerificationId = _b.Patient.EmailVerificationId })).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsJsonAsync("/api/patients/dependents",
-            new { guardianContactId = _b.Patient.ContactId, firstName = "Pedro", lastName = "Silva", cpf = ChildCpf, birthDate = "2018-03-02" })).StatusCode);
+            new { guardianPatientId = _b.Patient.PatientId, guardianContactId = _b.Patient.ContactId, relationship = "Parent", firstName = "Pedro", lastName = "Silva", cpf = ChildCpf, birthDate = "2018-03-02" })).StatusCode);
 
         Assert.Equal(before, await SnapshotAsync(_b));
     }

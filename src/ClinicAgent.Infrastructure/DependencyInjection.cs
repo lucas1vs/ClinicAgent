@@ -46,6 +46,7 @@ public static class DependencyInjection
         services.AddScoped<IGoogleCalendarConnectionRepository, GoogleCalendarConnectionRepository>();
         services.AddScoped<IConversationRepository, ConversationRepository>();
         services.AddScoped<IToolExecutionRepository, ConversationRepository>();
+        services.AddScoped<IPrivacyRepository, PrivacyRepository>();
         services.AddScoped<IClinicMembershipRepository, ClinicMembershipRepository>();
         services.AddScoped<IUserSessionRepository, UserSessionRepository>();
 

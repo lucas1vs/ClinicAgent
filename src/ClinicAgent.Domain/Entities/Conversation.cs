@@ -22,6 +22,10 @@ public class Conversation
     public string? ReturnedBy { get; private set; }
     public DateTime? ReturnedAt { get; private set; }
 
+    // Última vez que o paciente soube que a clínica precisa confirmar de quem é este telefone (aviso de
+    // privacidade). Evita repetir a explicação a cada mensagem.
+    public DateTime? IdentityUnclearNotifiedAt { get; private set; }
+
     // Turno em andamento: só uma mensagem é respondida por vez em cada conversa.
     public Guid? ProcessingMessageId { get; private set; }
     public DateTime? ProcessingStartedAt { get; private set; }
@@ -89,6 +93,8 @@ public class Conversation
         ReturnedAt = nowUtc;
         Version = Guid.NewGuid();
     }
+
+    public void MarkIdentityUnclearNotified(DateTime nowUtc) => IdentityUnclearNotifiedAt = nowUtc;
 
     // Há um turno em andamento que ainda não passou do prazo?
     public bool IsProcessing(DateTime nowUtc, TimeSpan lease) =>

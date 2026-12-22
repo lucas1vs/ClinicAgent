@@ -120,7 +120,7 @@ public class AssistantIdempotencyTests
         var repository = new ConversationRepository(ctx.Scheduling.Context);
         var guard = new ToolExecutionGuard(
             conversation, turn.MessageId, repository, repository,
-            new ToolExecutionReconciler(new AppointmentRepository(ctx.Scheduling.Context), new ClinicRepository(ctx.Scheduling.Context), ctx.Scheduling.Time),
+            AssistantTestContext.Reconciler(ctx.Scheduling),
             ctx.Scheduling.Time);
 
         Microsoft.Extensions.AI.AIFunctionArguments Args(Guid id) => new() { ["appointmentId"] = id.ToString() };

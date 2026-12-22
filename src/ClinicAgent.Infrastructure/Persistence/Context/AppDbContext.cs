@@ -35,6 +35,11 @@ public class AppDbContext : IdentityUserContext<ApplicationUser, Guid>
     public DbSet<Conversation> Conversations { get; set; }
     public DbSet<ConversationMessage> ConversationMessages { get; set; }
     public DbSet<ToolExecution> ToolExecutions { get; set; }
+    public DbSet<PrivacyNotice> PrivacyNotices { get; set; }
+    public DbSet<PrivacyConsentRequest> PrivacyConsentRequests { get; set; }
+    public DbSet<PrivacyAcceptance> PrivacyAcceptances { get; set; }
+    public DbSet<PrivacyRefusal> PrivacyRefusals { get; set; }
+    public DbSet<PatientGuardianship> PatientGuardianships { get; set; }
     public DbSet<ClinicMembership> ClinicMemberships { get; set; }
     public DbSet<UserSession> UserSessions { get; set; }
     public DbSet<RefreshToken> RefreshTokens { get; set; }
@@ -67,6 +72,13 @@ public class AppDbContext : IdentityUserContext<ApplicationUser, Guid>
         modelBuilder.Entity<Service>().HasQueryFilter(s => SeesAllClinics || s.ClinicId == VisibleClinicId);
         modelBuilder.Entity<Patient>().HasQueryFilter(p => SeesAllClinics || p.ClinicId == VisibleClinicId);
         modelBuilder.Entity<Conversation>().HasQueryFilter(c => SeesAllClinics || c.ClinicId == VisibleClinicId);
+
+        modelBuilder.Entity<PrivacyNotice>().HasQueryFilter(n => SeesAllClinics || n.ClinicId == VisibleClinicId);
+        modelBuilder.Entity<PrivacyConsentRequest>().HasQueryFilter(r => SeesAllClinics || r.ClinicId == VisibleClinicId);
+        modelBuilder.Entity<PrivacyAcceptance>().HasQueryFilter(a => SeesAllClinics || a.ClinicId == VisibleClinicId);
+        modelBuilder.Entity<PrivacyRefusal>().HasQueryFilter(r => SeesAllClinics || r.ClinicId == VisibleClinicId);
+        modelBuilder.Entity<PatientGuardianship>()
+            .HasQueryFilter(g => SeesAllClinics || g.Dependent.ClinicId == VisibleClinicId);
 
         modelBuilder.Entity<Appointment>()
             .HasQueryFilter(a => SeesAllClinics || a.Professional.ClinicId == VisibleClinicId);

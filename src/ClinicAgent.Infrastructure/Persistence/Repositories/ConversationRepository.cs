@@ -3,7 +3,6 @@ using ClinicAgent.Application.Assistant;
 using ClinicAgent.Domain.Entities;
 using ClinicAgent.Domain.Enums;
 using ClinicAgent.Infrastructure.Persistence.Context;
-using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 
 namespace ClinicAgent.Infrastructure.Persistence.Repositories;
@@ -57,6 +56,13 @@ public class ConversationRepository : IConversationRepository, IToolExecutionRep
 
     public async Task<ConversationMessage?> GetMessageByIdAsync(Guid messageId) =>
         await _context.ConversationMessages.FirstOrDefaultAsync(m => m.MessageId == messageId);
+
+    public async Task<ConversationMessage?> GetLastAssistantMessageBeforeAsync(Guid conversationId, int sequence) =>
+        await _context.ConversationMessages
+            .AsNoTracking()
+            .Where(m => m.ConversationId == conversationId && m.Role == MessageRole.Assistant && m.Sequence < sequence)
+            .OrderByDescending(m => m.Sequence)
+            .FirstOrDefaultAsync();
 
     public async Task<ConversationMessage?> GetPatientMessageByExternalIdAsync(Guid conversationId, string externalMessageId) =>
         await _context.ConversationMessages.FirstOrDefaultAsync(m =>
@@ -156,7 +162,7 @@ public class ConversationRepository : IConversationRepository, IToolExecutionRep
             // Outra requisição alterou a conversa depois que esta a leu.
             throw new ConversationConflictException(ex);
         }
-        catch (DbUpdateException ex) when (IsUniqueViolation(ex))
+        catch (DbUpdateException ex) when (ex.IsUniqueViolation())
         {
             // Duas mensagens ou operações iguais ao mesmo tempo.
             throw new ConversationConflictException(ex);
@@ -164,9 +170,4 @@ public class ConversationRepository : IConversationRepository, IToolExecutionRep
     }
 
     public void DiscardPendingChanges() => _context.ChangeTracker.Clear();
-
-    // SQL Server: 2601/2627. SQLite (testes): "UNIQUE constraint failed".
-    private static bool IsUniqueViolation(DbUpdateException ex) =>
-        ex.InnerException is SqlException { Number: 2601 or 2627 } ||
-        ex.InnerException?.Message.Contains("UNIQUE", StringComparison.OrdinalIgnoreCase) == true;
 }

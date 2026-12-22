@@ -25,6 +25,7 @@ public sealed class BeforeClaimRepository(IConversationRepository inner, Func<Ta
     public Task<IReadOnlyList<ConversationMessage>> ListRecentMessagesAsync(Guid conversationId, int count) => inner.ListRecentMessagesAsync(conversationId, count);
     public Task<IReadOnlyList<ConversationMessage>> ListLastMessagesAsync(Guid conversationId, int count) => inner.ListLastMessagesAsync(conversationId, count);
     public Task<ConversationMessage?> GetMessageByIdAsync(Guid messageId) => inner.GetMessageByIdAsync(messageId);
+    public Task<ConversationMessage?> GetLastAssistantMessageBeforeAsync(Guid conversationId, int sequence) => inner.GetLastAssistantMessageBeforeAsync(conversationId, sequence);
     public Task<ConversationMessage?> GetPatientMessageByExternalIdAsync(Guid conversationId, string externalMessageId) => inner.GetPatientMessageByExternalIdAsync(conversationId, externalMessageId);
     public Task<ConversationMessage?> GetReplyAsync(Guid patientMessageId) => inner.GetReplyAsync(patientMessageId);
     public Task<IReadOnlyList<Conversation>> ListWithHumanAsync(Guid clinicId) => inner.ListWithHumanAsync(clinicId);

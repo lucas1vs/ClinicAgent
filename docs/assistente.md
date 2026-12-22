@@ -11,7 +11,8 @@ POST /api/dev/chat (só em Development)
        -> PersonalDataRedactor     tira CPF, e-mail e telefone antes de gravar e antes do modelo
        -> HandoffDetector          pedido de pessoa, urgência, reclamação, exclusão de dados: vai para a clínica sem o modelo
        -> IChatClient              Ollama via Microsoft.Extensions.AI, com UseFunctionInvocation (loop de ferramentas)
-            -> GuardedAIFunction -> ToolExecutionGuard -> SchedulingTools -> casos de uso existentes
+            -> GuardedAIFunction -> ToolExecutionGuard -> SchedulingTools e PrivacyTools -> casos de uso
+       -> PrivacyReplyComposer     anexa o aviso oficial ou a confirmação do aceite à resposta
        -> grava a resposta e fecha o turno
 ```
 
@@ -41,7 +42,7 @@ Cada mensagem do paciente é um turno com estado (`TurnStatus`): `Processing`, `
 
 ## Operações que alteram dados (idempotência)
 
-Marcar, confirmar, remarcar e cancelar passam pelo `ToolExecutionGuard`:
+Marcar, confirmar, remarcar, cancelar e registrar a manifestação de privacidade passam pelo `ToolExecutionGuard`:
 
 1. Calcula a **chave de idempotência**: SHA-256 de (turno + ferramenta + argumentos normalizados). A chave vai **em cada chamada** (`AIFunctionArguments.Context`, fora do esquema que o modelo vê), sem estado compartilhado entre chamadas.
 2. Se já existe registro com essa chave, devolve o resultado gravado e **não executa de novo**.
@@ -58,6 +59,7 @@ Verificação do estado real:
 | Marcar / Remarcar | existe consulta com a mesma chave (`Appointment.IdempotencyKey`, índice único) | não existe |
 | Confirmar | consulta `Confirmed` | `Pending` ou `Expired` |
 | Cancelar | consulta `Cancelled` | `Pending` ou `Confirmed` |
+| Registrar manifestação de privacidade | existe aceite ou recusa com a mensagem do turno como evidência | não existe |
 
 Qualquer outro caso fica **`Unknown`**: a conversa vai para a clínica com o motivo "Operação com resultado desconhecido", e o paciente recebe uma mensagem dizendo que nada será repetido automaticamente.
 
@@ -81,12 +83,33 @@ O SQL Server é a fonte da verdade das consultas. O Google Agenda é sincronizad
 - **Registro:** motivo (`HandoffReason`), data e hora (`HandedOffAt`), quem devolveu (`ReturnedBy`) e quando (`ReturnedAt`).
 - **Rotas de demonstração:** `GET /api/dev/conversations/human` lista as conversas esperando a clínica; `POST /api/dev/conversations/{id}/return-to-assistant` devolve a conversa para a IA e registra o usuário logado. As duas exigem login e só alcançam a clínica do token.
 
+## Aviso de privacidade
+
+As regras estão em [`regras-de-negocio.md`, seção 12](regras-de-negocio.md#12-privacidade-lgpd). A IA conduz a conversa; quem decide e grava é o código.
+
+1. **Apresentar.** Quando falta o aceite da versão vigente, `PrivacyReplyComposer` anexa o texto oficial, lido do banco, à resposta do assistente. O modelo não escreve esse texto e é instruído a não resumi-lo. O texto e o pedido em aberto (`PrivacyConsentRequests`) são gravados juntos, então uma conversa interrompida continua de onde parou.
+2. **Ler a resposta.** `PrivacyAnswerDetector` compara a mensagem com uma lista fechada de frases. Dúvida, pergunta ou frase desconhecida nunca viram aceite.
+3. **Registrar.** `RegisterPrivacyManifestationUseCase` é o único caminho que cria um aceite ou uma recusa. Ele exige a mensagem do turno em andamento, um pedido apresentado antes dela e a versão ainda vigente e íntegra. Um índice único impede duplicar: um aceite por paciente e versão, uma recusa por paciente e mensagem.
+4. **Confirmar.** O texto "Seu aceite foi registrado" vem do resultado gravado, nunca do modelo. Se nada foi gravado, frases do modelo afirmando o registro são retiradas da resposta.
+
+**Quando não dá para saber quem está falando** (mais de um adulto dono do mesmo telefone, ou nenhum), o aviso não é apresentado e nenhum cadastro é alterado. O código explica isso uma vez por versão do aviso (`Conversations.IdentityUnclearNotifiedAt`), sem citar nomes. Depois da explicação, uma resposta explícita ao aviso passa a conversa para a clínica com um texto fixo, e um pedido para vê-lo faz o mesmo a qualquer momento. Uma frase que cita o aviso ("não aceito o aviso") vale em qualquer ponto; um "não aceito" sozinho só se a mensagem anterior do assistente tratou apenas disso, com no máximo um cumprimento. Se ela tinha qualquer outra frase do modelo, como a oferta de um horário, o código não tenta adivinhar: não encaminha, o assistente segue com a consulta e, se nada foi marcado, a resposta explica como dizer que era sobre o aviso. "Aceito esse horário" nunca conta. Só receber a explicação não encaminha, porque isso impediria o paciente de marcar pela conversa.
+
+| Ferramenta | Parâmetros que o modelo escolhe |
+|---|---|
+| `ApresentarAvisoPrivacidade` | nenhum |
+| `RegistrarManifestacaoPrivacidade` | `aceita` (sim ou não), conferido com a mensagem do paciente |
+
+Clínica, contato, paciente, versão, data e evidência vêm do servidor. Se o modelo chamar a ferramenta sem uma resposta explícita, ela recusa. Se ele esquecer de chamar, ou falhar, o servidor registra a resposta explícita do mesmo jeito, uma vez só.
+
+O canal vem da `AssistantSession`. Uma integração com o WhatsApp só precisa montar a sessão com `ConversationChannel.WhatsApp` e o telefone verificado; o fluxo é o mesmo.
+
 ## Dados pessoais (LGPD)
 
+- O texto oficial do aviso não passa pelo filtro abaixo, para ser mostrado exatamente como foi publicado.
 - O assistente **não pede** CPF, nome, e-mail nem outros dados pessoais nesta etapa (regra no prompt; o canal não faz cadastro).
 - Mesmo assim, o paciente pode mandar dados por conta própria. **CPF, e-mail e telefone são trocados por marcadores** antes de gravar e antes de mandar ao modelo (`PersonalDataRedactor`). A resposta do modelo passa pelo mesmo filtro.
 - **Retenção:** conversas sem mensagens há mais de `Assistant:HistoryRetentionDays` dias (padrão 180; 0 desliga) são apagadas pela rotina automática, com as mensagens e o registro de operações. Vale para **qualquer status, inclusive conversas com a clínica**: como a clínica não é notificada, uma conversa esquecida não pode guardar dados para sempre. Cada mensagem do paciente (também as que ficam para a clínica) conta como atividade. Uma conversa com turno em andamento (`ProcessingMessageId` preenchido) nunca é apagada, por mais antigo que seja o turno: ele é verificado e fechado na próxima mensagem da conversa.
-- **Exclusão a pedido:** o pedido vai para a clínica (`HandoffDetector`), que apaga com `DELETE /api/dev/conversations/{id}`. As consultas não são apagadas, porque são registros da clínica.
+- **Exclusão a pedido:** o pedido vai para a clínica (`HandoffDetector`), que apaga com `DELETE /api/dev/conversations/{id}`. As consultas, os aceites e as recusas do aviso de privacidade não são apagados, porque são registros da clínica. Eles guardam só a frase da resposta, não a conversa.
 - **Exclusão atômica:** a exclusão (a pedido ou pela retenção) apaga operações, mensagens e conversa numa única transação. Se uma etapa falhar, nada é apagado.
 
 ## Segurança do endpoint
@@ -106,4 +129,11 @@ A equipe da clínica entra com login ([`autenticacao.md`](autenticacao.md)), mas
 - **O detector de encaminhamento é uma lista simples de expressões**: pega os casos óbvios, não entende contexto.
 - **Evento órfão no Google Agenda:** se a aplicação cair depois de criar o evento e a confirmação nunca for repetida (a reserva expira), o evento fica na agenda e precisa ser apagado à mão.
 - **Conversa permanente:** o modelo só vê as últimas mensagens, e uma conversa antiga continua na mesma linha até a retenção apagá-la.
-- O consentimento formal da seção 12 das regras (aviso antes de pedir dados) ainda não foi implementado, porque o assistente não coleta dados nesta etapa. Ele entra junto com o cadastro pelo canal.
+- **Aceite só pelo chat de demonstração.** Sem o WhatsApp, os aceites são gravados com o canal `DevelopmentChat`, e o telefone vem da configuração: servem para demonstração, não como prova.
+- **Quem responde é identificado pelo telefone.** O sistema não tem como saber se outra pessoa usou o aparelho, e depende de a equipe ter cadastrado o telefone certo.
+- **Dois adultos cadastrados com o mesmo telefone** ficam pendentes, porque não há como distinguir quem escreveu. O sistema explica e encaminha para a equipe, mas ainda não existe rota para corrigir a qual cadastro um telefone pertence.
+- **Menor que completa 18 anos:** o aceite dado pelo responsável continua no histórico e valendo para aquela versão. A partir daí o responsável não responde mais por ele, e a próxima versão precisa ser aceita pelo próprio paciente.
+- **Com a conversa em atendimento humano**, um "Li e aceito" fica gravado como mensagem, mas não vira aceite. O paciente responde de novo quando a conversa voltar para a IA.
+- **A lista de frases de aceite é curta de propósito:** um aceite escrito de outro jeito recebe o lembrete em vez de ser registrado.
+- **Retirar do texto do modelo uma falsa afirmação de aceite usa padrões**, então uma frase incomum pode passar. O registro no banco não é afetado.
+- **O modelo real não faz parte dos testes automáticos:** eles usam um modelo roteirizado. As garantias do aceite estão no código e não dependem de o modelo obedecer.

@@ -47,7 +47,11 @@ public class PatientConfiguration : IEntityTypeConfiguration<Patient>
 
         builder.Property(p => p.BirthDate);
 
-        builder.Property(p => p.PrivacyAcceptedAt);
+        // Coluna do modelo antigo, mantida como estava e só para leitura (LegacyPrivacyAcceptedAt).
+        // O banco não guarda o DateTimeKind; ao ler, a data volta marcada como UTC.
+        builder.Property(p => p.LegacyPrivacyAcceptedAt)
+            .HasColumnName("PrivacyAcceptedAt")
+            .HasConversion(v => v, v => v.HasValue ? DateTime.SpecifyKind(v.Value, DateTimeKind.Utc) : v);
 
         builder.Ignore(p => p.IsEmailVerified);
 
