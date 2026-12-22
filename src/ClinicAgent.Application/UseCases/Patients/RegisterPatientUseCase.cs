@@ -13,8 +13,7 @@ public sealed record RegisterPatientCommand(
     string LastName,
     string Cpf,
     string Email,
-    DateOnly? BirthDate,
-    bool PrivacyNoticeAccepted);
+    DateOnly? BirthDate);
 
 public sealed record RegisterPatientResult(
     Guid PatientId,
@@ -23,6 +22,7 @@ public sealed record RegisterPatientResult(
 
 // Cadastro do próprio paciente pelo número de WhatsApp dele.
 // O e-mail é obrigatório e precisa ser confirmado com um código antes da primeira marcação.
+// Não registra aceite do aviso de privacidade: quem aceita é o paciente, pela conversa.
 public class RegisterPatientUseCase
 {
     private readonly IPatientRepository _patientRepository;
@@ -61,10 +61,6 @@ public class RegisterPatientUseCase
     {
         ArgumentNullException.ThrowIfNull(command);
 
-        if (!command.PrivacyNoticeAccepted)
-            throw new InvalidOperationException(
-                "É preciso aceitar o aviso de privacidade para continuar o cadastro.");
-
         if (string.IsNullOrWhiteSpace(command.Email))
             throw new ArgumentException("O e-mail é obrigatório.");
 
@@ -90,7 +86,6 @@ public class RegisterPatientUseCase
 
         patient.AssignToClinic(command.ClinicId);
         patient.SetEmail(command.Email);
-        patient.AcceptPrivacyNotice(nowUtc);
 
         if (command.BirthDate is { } birthDate)
         {

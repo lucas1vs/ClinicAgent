@@ -1,6 +1,8 @@
 using System.Reflection;
 using ClinicAgent.Application.Abstractions.Persistence;
 using ClinicAgent.Application.Abstractions.Services;
+using ClinicAgent.Application.Services.Privacy;
+using ClinicAgent.Application.UseCases.Privacy;
 using ClinicAgent.Domain.Entities;
 using ClinicAgent.Domain.Enums;
 using Microsoft.Extensions.AI;
@@ -23,6 +25,8 @@ public sealed record ChatMessageResult(
 // - Operações que alteram dados passam pelo ToolExecutionGuard (registro antes, idempotência, verificação).
 // - Conversa com a clínica (Human): a mensagem é gravada e nem o modelo nem as ferramentas rodam.
 // - Pedido de pessoa, urgência, reclamação ou exclusão de dados: vai para a clínica sem passar pelo modelo.
+// - Aviso de privacidade: o texto oficial e a confirmação do aceite são escritos pelo código. Uma resposta explícita
+//   do paciente é registrada mesmo que o modelo esqueça a ferramenta; uma ambígua nunca é.
 // - Modelo falhou: com operação concluída, responde pelo resultado gravado; sem operação, 503 e o turno
 //   fica Failed (pode ser tentado de novo com o mesmo messageId).
 public sealed class HandleChatMessageUseCase
@@ -57,6 +61,8 @@ public sealed class HandleChatMessageUseCase
     private readonly IClinicRepository _clinicRepository;
     private readonly SchedulingToolsFactory _toolsFactory;
     private readonly ToolExecutionReconciler _reconciler;
+    private readonly RegisterPrivacyManifestationUseCase _registerPrivacy;
+    private readonly PrivacyReplyComposer _privacyReplies;
     private readonly IMessageFingerprint _fingerprint;
     private readonly AssistantOptions _options;
     private readonly TimeProvider _timeProvider;
@@ -68,6 +74,8 @@ public sealed class HandleChatMessageUseCase
         IClinicRepository clinicRepository,
         SchedulingToolsFactory toolsFactory,
         ToolExecutionReconciler reconciler,
+        RegisterPrivacyManifestationUseCase registerPrivacy,
+        PrivacyReplyComposer privacyReplies,
         IMessageFingerprint fingerprint,
         AssistantOptions options,
         TimeProvider timeProvider)
@@ -78,6 +86,8 @@ public sealed class HandleChatMessageUseCase
         _clinicRepository = clinicRepository;
         _toolsFactory = toolsFactory;
         _reconciler = reconciler;
+        _registerPrivacy = registerPrivacy;
+        _privacyReplies = privacyReplies;
         _fingerprint = fingerprint;
         _options = options;
         _timeProvider = timeProvider;
@@ -206,9 +216,10 @@ public sealed class HandleChatMessageUseCase
 
         var schedulingTools = _toolsFactory.Create(session);
         var handoff = new HandoffTool(conversation, _timeProvider);
+        var privacyTools = new PrivacyTools(session, turn.MessageId, _registerPrivacy);
         var guard = new ToolExecutionGuard(
             conversation, turn.MessageId, _executions, _conversations, _reconciler, _timeProvider);
-        var options = new ChatOptions { Tools = CreateTools(schedulingTools, handoff, guard) };
+        var options = new ChatOptions { Tools = CreateTools(schedulingTools, handoff, privacyTools, guard) };
 
         ChatResponse? response = null;
         Exception? modelError = null;
@@ -232,6 +243,8 @@ public sealed class HandleChatMessageUseCase
             }
         }
 
+        await RegisterExplicitPrivacyAnswerAsync(session, turn, privacyTools, guard, cancellationToken);
+
         // Depois de uma falha no meio de uma operação, o que estava na memória foi descartado: recarrega.
         if (guard.ChangesDiscarded)
         {
@@ -250,6 +263,8 @@ public sealed class HandleChatMessageUseCase
         var nextSequence = await _conversations.GetLastSequenceAsync(conversation.ConversationId) + 1;
 
         string reply;
+        string? official = null;
+        Func<Guid, Task>? onReplyCreated = null;
 
         if (guard.HasUnknownOutcome)
         {
@@ -277,18 +292,50 @@ public sealed class HandleChatMessageUseCase
         }
         else
         {
-            reply = response?.Text?.Trim() is { Length: > 0 } text ? text : FallbackReply;
+            var privacy = await _privacyReplies.ComposeAsync(
+                session, clinic, turn, response?.Text?.Trim() ?? "", privacyTools.NoticeRequested);
+            official = privacy.Official;
+            onReplyCreated = privacy.OnReplyCreated;
+
+            // A confirmação vem do resultado gravado, não do que o modelo escreveu.
+            reply = JoinParagraphs(RecoveryReply.DescribePrivacy(executions), privacy.ModelText)
+                ?? (official is null ? FallbackReply : "");
         }
 
-        if (reply.Length > ConversationMessage.MaxContentLength)
-            reply = reply[..ConversationMessage.MaxContentLength];
-
+        // O texto oficial entra inteiro e sem alteração; só o resto é limpo e, se preciso, cortado.
+        var room = ConversationMessage.MaxContentLength - (official is null ? 0 : official.Length + 2);
         reply = PersonalDataRedactor.Redact(reply);
 
-        await FinishTurnAsync(conversation, turn, reply, nextSequence, Now());
+        if (reply.Length > room)
+            reply = reply[..room];
+
+        reply = JoinParagraphs(reply, official)!;
+
+        await FinishTurnAsync(conversation, turn, reply, nextSequence, Now(), onReplyCreated);
 
         return new ChatMessageResult(
             conversation.ConversationId, conversation.Status, reply, conversation.IsWithHuman, false);
+    }
+
+    // O paciente respondeu ao aviso de forma explícita e o modelo não chamou a ferramenta (ou caiu antes): o
+    // servidor registra pelo mesmo caminho, com o mesmo controle de repetição. Quem decide é a mensagem dele.
+    private async Task RegisterExplicitPrivacyAnswerAsync(
+        AssistantSession session, ConversationMessage turn, PrivacyTools tools, ToolExecutionGuard guard,
+        CancellationToken cancellationToken)
+    {
+        if (guard.IsBlocked || guard.HasUnknownOutcome)
+            return;
+
+        // Se a ferramenta já registrou, não há mais pedido em espera e a resposta aqui é None.
+        var answer = await _privacyReplies.ReadAnswerAsync(session, turn);
+
+        if (!answer.IsExplicit)
+            return;
+
+        await guard.InvokeAsync(
+            CreateFunction(tools, nameof(PrivacyTools.RegistrarManifestacaoPrivacidadeAsync)),
+            new AIFunctionArguments { ["aceita"] = answer.Kind == PrivacyAnswerKind.Accept },
+            cancellationToken);
     }
 
     // Mesmo messageId de uma mensagem já tratada: devolve o que já foi respondido.
@@ -378,32 +425,40 @@ public sealed class HandleChatMessageUseCase
     }
 
     private async Task FinishTurnAsync(
-        Conversation conversation, ConversationMessage turn, string reply, int sequence, DateTime nowUtc)
+        Conversation conversation, ConversationMessage turn, string reply, int sequence, DateTime nowUtc,
+        Func<Guid, Task>? onReplyCreated = null)
     {
-        await _conversations.AddMessageAsync(new ConversationMessage(
-            conversation.ConversationId, sequence, MessageRole.Assistant, reply, nowUtc, replyToMessageId: turn.MessageId));
+        var message = new ConversationMessage(
+            conversation.ConversationId, sequence, MessageRole.Assistant, reply, nowUtc, replyToMessageId: turn.MessageId);
+        await _conversations.AddMessageAsync(message);
+
+        if (onReplyCreated is not null)
+            await onReplyCreated(message.MessageId);
 
         turn.SetTurnStatus(TurnStatus.Answered);
         conversation.FinishProcessing(nowUtc);
         await _conversations.SaveChangesAsync();
     }
 
-    private static List<AITool> CreateTools(SchedulingTools schedulingTools, HandoffTool handoff, ToolExecutionGuard guard)
+    private static List<AITool> CreateTools(
+        SchedulingTools schedulingTools, HandoffTool handoff, PrivacyTools privacyTools, ToolExecutionGuard guard)
     {
         var tools = SchedulingToolNames
-            .Select(name => (AITool)new GuardedAIFunction(
-                AIFunctionFactory.Create(
-                    typeof(SchedulingTools).GetMethod(name, BindingFlags.Public | BindingFlags.Instance)!,
-                    schedulingTools),
-                guard))
-            .ToList();
+            .Select(name => CreateFunction(schedulingTools, name))
+            .Append(CreateFunction(handoff, nameof(HandoffTool.EncaminharParaClinica)))
+            .Append(CreateFunction(privacyTools, nameof(PrivacyTools.ApresentarAvisoPrivacidade)))
+            .Append(CreateFunction(privacyTools, nameof(PrivacyTools.RegistrarManifestacaoPrivacidadeAsync)));
 
-        tools.Add(new GuardedAIFunction(
-            AIFunctionFactory.Create(typeof(HandoffTool).GetMethod(nameof(HandoffTool.EncaminharParaClinica))!, handoff),
-            guard));
-
-        return tools;
+        return tools.Select(tool => (AITool)new GuardedAIFunction(tool, guard)).ToList();
     }
+
+    private static AIFunction CreateFunction(object target, string method) =>
+        AIFunctionFactory.Create(target.GetType().GetMethod(method, BindingFlags.Public | BindingFlags.Instance)!, target);
+
+    private static string? JoinParagraphs(string? first, string? second) =>
+        string.Join("\n\n", new[] { first, second }.Where(text => !string.IsNullOrWhiteSpace(text))) is { Length: > 0 } text
+            ? text
+            : null;
 
     private static string Join(string? first, string second) => first is null ? second : $"{first}\n{second}";
 

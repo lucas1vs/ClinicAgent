@@ -63,12 +63,6 @@ public class BookAppointmentUseCase
         if (!patient.IsEmailVerified && !patient.IsMinor(today))
             throw new InvalidOperationException("O e-mail do paciente precisa ser confirmado antes de marcar.");
 
-        // Vale também para dependentes: cada cadastro tem o próprio aceite. Só novas marcações exigem;
-        // confirmar, remarcar e cancelar consultas que já existem continuam liberados.
-        if (patient.PrivacyAcceptedAt is null)
-            throw new InvalidOperationException(
-                "O aceite do aviso de privacidade precisa ser registrado pela clínica antes de marcar.");
-
         var professional = await _professionalRepository.GetByIdWithWorkingHoursAsync(command.ProfessionalId)
             ?? throw new KeyNotFoundException("Profissional não encontrado.");
 

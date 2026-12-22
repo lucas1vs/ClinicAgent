@@ -38,6 +38,7 @@ public class AuthorizationTests : IClassFixture<DevelopmentApiFactory>
         "GET api/professionals/{professionalId:guid}/google-calendar",
         "GET api/professionals/{professionalId:guid}/google-calendar/connect",
         "POST api/clinics",
+        "POST api/clinics/{clinicId:guid}/privacy-notices",
         "POST api/clinics/{clinicId:guid}/professionals",
         "POST api/clinics/{clinicId:guid}/services",
         "POST api/clinics/{clinicId:guid}/users",

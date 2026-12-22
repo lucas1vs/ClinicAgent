@@ -1,0 +1,100 @@
+using ClinicAgent.Application.Abstractions.Persistence;
+using ClinicAgent.Application.Services.Privacy;
+using ClinicAgent.Domain.Entities;
+using ClinicAgent.Domain.Enums;
+
+namespace ClinicAgent.Application.Assistant;
+
+// ModelText: texto do modelo, sem afirmações falsas sobre o aceite. Official: texto fixo do sistema, anexado
+// depois dele. OnReplyCreated: marca o aviso como apresentado, na mesma gravação da resposta.
+public sealed record PrivacyReply(string ModelText, string? Official, Func<Guid, Task>? OnReplyCreated);
+
+// Acrescenta à resposta do assistente o que o servidor tem a dizer sobre o aviso de privacidade. Apresentar o
+// aviso não depende de o modelo lembrar: se falta o aceite e ele ainda não foi mostrado, entra na resposta.
+public sealed class PrivacyReplyComposer
+{
+    // Limite de pessoas por apresentação, para caber na mensagem. As outras entram na próxima.
+    private const int MaxSubjectsPerNotice = 5;
+
+    private readonly PrivacyConsentService _consent;
+    private readonly IPrivacyRepository _privacyRepository;
+    private readonly TimeProvider _timeProvider;
+
+    public PrivacyReplyComposer(
+        PrivacyConsentService consent, IPrivacyRepository privacyRepository, TimeProvider timeProvider)
+    {
+        _consent = consent;
+        _privacyRepository = privacyRepository;
+        _timeProvider = timeProvider;
+    }
+
+    // O que a mensagem do paciente responde ao aviso, segundo o código.
+    public async Task<PrivacyAnswer> ReadAnswerAsync(AssistantSession session, ConversationMessage message) =>
+        await _consent.ReadAnswerAsync(await _consent.GetSituationAsync(session.ClinicId, session.ContactId), message);
+
+    public async Task<PrivacyReply> ComposeAsync(
+        AssistantSession session, Clinic clinic, ConversationMessage message, string modelText, bool noticeRequested)
+    {
+        var situation = await _consent.GetSituationAsync(session.ClinicId, session.ContactId);
+
+        if (situation.IsAccepted)
+            return new PrivacyReply(
+                modelText, noticeRequested ? PrivacyTexts.Show(clinic.Name, situation.Notice!) : null, null);
+
+        var (text, claimed) = PrivacyTexts.RemoveFalseClaims(modelText);
+
+        if (situation.Notice is null || situation.Declarant is null)
+        {
+            var shown = noticeRequested && situation.Notice is not null
+                ? PrivacyTexts.Show(clinic.Name, situation.Notice)
+                : null;
+            return new PrivacyReply(text, claimed ? Join(PrivacyTexts.NotRecordedReply, shown) : shown, null);
+        }
+
+        var conversationId = message.ConversationId;
+        var awaiting = situation.AwaitingIn(conversationId);
+
+        // Quem recusou só vê o aviso de novo se pedir.
+        var toPresent = situation.Pending
+            .Where(s => noticeRequested || s.Request?.Status != PrivacyRequestStatus.Refused)
+            .OrderBy(s => awaiting.Contains(s))
+            .Take(MaxSubjectsPerNotice)
+            .ToList();
+
+        if (toPresent.Count > 0 && (noticeRequested || toPresent.Any(s => !awaiting.Contains(s))))
+            return new PrivacyReply(text, PrivacyTexts.Present(clinic.Name, situation.Notice, toPresent),
+                replyId => PresentAsync(situation, toPresent, conversationId, replyId));
+
+        var answer = await _consent.ReadAnswerAsync(situation, message);
+
+        // Resposta que não foi clara, ou clara mas que não chegou a ser gravada: diz que falta e como responder.
+        if (awaiting.Count > 0 && (claimed || answer.Kind != PrivacyAnswerKind.None))
+            return new PrivacyReply(text, PrivacyTexts.Reminder, replyId =>
+            {
+                foreach (var subject in awaiting)
+                    subject.Request!.Remind(replyId);
+
+                return Task.CompletedTask;
+            });
+
+        return new PrivacyReply(text, claimed ? PrivacyTexts.NotRecordedReply : null, null);
+    }
+
+    private async Task PresentAsync(
+        PrivacySituation situation, IReadOnlyList<PendingPrivacySubject> subjects, Guid conversationId, Guid replyId)
+    {
+        var nowUtc = _timeProvider.GetUtcNow().UtcDateTime;
+        var declarantId = situation.Declarant!.PatientId;
+
+        foreach (var subject in subjects)
+        {
+            if (subject.Request is not null)
+                subject.Request.Present(declarantId, conversationId, replyId, nowUtc);
+            else
+                await _privacyRepository.AddRequestAsync(new PrivacyConsentRequest(
+                    subject.Patient.PatientId, situation.Notice!, declarantId, conversationId, replyId, nowUtc));
+        }
+    }
+
+    private static string Join(string first, string? second) => second is null ? first : $"{first}\n\n{second}";
+}

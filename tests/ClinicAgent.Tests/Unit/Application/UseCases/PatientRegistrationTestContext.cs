@@ -94,25 +94,20 @@ public sealed class PatientRegistrationTestContext : IAsyncDisposable
         new PatientRepository(Context),
         new ContactRepository(Context),
         new PatientContactAuthorizationRepository(Context),
+        new PrivacyRepository(Context),
         CpfProtector,
         new PatientValidator(),
         Time);
 
-    public AcceptPrivacyNoticeUseCase AcceptPrivacyNotice => new(new PatientRepository(Context), Time);
+    public AssignGuardianUseCase AssignGuardian => new(
+        new PatientRepository(Context),
+        new PatientContactAuthorizationRepository(Context),
+        new PrivacyRepository(Context),
+        Time);
 
-    // Cadastro que existe sem aceite, como o que a migration cria na outra clínica.
-    public async Task<Patient> AddPatientWithoutAcceptanceAsync()
-    {
-        var patient = new Patient("Maria", "Silva", "hmac", "encrypted");
-        patient.AssignToClinic(Clinic.ClinicId);
-        Context.Add(patient);
-        await Context.SaveChangesAsync();
-        return patient;
-    }
-
-    public RegisterPatientCommand MariaCommand(bool privacy = true, string cpf = "529.982.247-25") => new(
+    public RegisterPatientCommand MariaCommand(string cpf = "529.982.247-25") => new(
         Clinic.ClinicId,
-        "+5511999999999", "Maria", "Silva", cpf, "Maria@Email.com", new DateOnly(1990, 5, 10), privacy);
+        "+5511999999999", "Maria", "Silva", cpf, "Maria@Email.com", new DateOnly(1990, 5, 10));
 
     public ValueTask DisposeAsync() => _database.DisposeAsync();
 }

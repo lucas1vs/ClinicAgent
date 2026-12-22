@@ -18,7 +18,6 @@ public class PatientRegistrationUseCaseTests
         Assert.Equal(result.PatientId, patient.PatientId);
         Assert.Equal("maria@email.com", patient.Email);
         Assert.False(patient.IsEmailVerified);
-        Assert.NotNull(patient.PrivacyAcceptedAt);
         Assert.DoesNotContain("52998224725", patient.CpfHmac);
         Assert.Equal("52998224725", ctx.CpfProtector.Decrypt(patient.CpfEncrypted));
 
@@ -33,14 +32,15 @@ public class PatientRegistrationUseCaseTests
     }
 
     [Fact]
-    public async Task Register_WithoutPrivacyAcceptance_ShouldThrow()
+    public async Task Register_ShouldNotProduceAnyPrivacyAcceptance()
     {
         await using var ctx = await PatientRegistrationTestContext.CreateAsync();
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            ctx.Register.ExecuteAsync(ctx.MariaCommand(privacy: false)));
+        await ctx.Register.ExecuteAsync(ctx.MariaCommand());
 
-        Assert.Empty(ctx.Email.Sent);
+        Assert.Null((await ctx.Context.Patients.SingleAsync()).LegacyPrivacyAcceptedAt);
+        Assert.Empty(await ctx.Context.PrivacyAcceptances.ToListAsync());
+        Assert.Empty(await ctx.Context.PrivacyConsentRequests.ToListAsync());
     }
 
     [Fact]
@@ -136,33 +136,72 @@ public class PatientRegistrationUseCaseTests
         await ctx.Verify.ExecuteAsync(guardian.EmailVerificationId, ctx.Email.LastCode);
 
         var dependentId = await ctx.RegisterDependent.ExecuteAsync(new RegisterDependentCommand(
-            ctx.Clinic.ClinicId, guardian.ContactId, "Pedro", "Silva", "111.444.777-35", new DateOnly(2018, 3, 2)));
+            ctx.Clinic.ClinicId, guardian.PatientId, guardian.ContactId, PatientRelationship.Parent, "Pedro", "Silva", "111.444.777-35", new DateOnly(2018, 3, 2)));
 
         var authorization = await ctx.Context.PatientContactAuthorizations
             .SingleAsync(a => a.PatientId == dependentId);
         Assert.Equal(guardian.ContactId, authorization.ContactId);
         Assert.Equal(AuthorizationStatus.Authorized, authorization.Status);
+
+        var guardianship = await ctx.Context.PatientGuardianships.SingleAsync();
+        Assert.Equal((dependentId, guardian.PatientId, PatientRelationship.Parent),
+            (guardianship.DependentPatientId, guardianship.GuardianPatientId, guardianship.Relationship));
+        Assert.Empty(await ctx.Context.PrivacyAcceptances.ToListAsync());
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task RegisterDependent_ShouldOnlyHaveAcceptanceWhenGuardianAccepted(bool guardianAccepted)
+    // João é adulto, confirmado e usa o mesmo telefone, mas o contato não foi pedido por ele.
+    [Fact]
+    public async Task RegisterDependent_WithAdultThatDoesNotOwnTheContact_ShouldThrow()
     {
         await using var ctx = await PatientRegistrationTestContext.CreateAsync();
-        var guardian = await ctx.Register.ExecuteAsync(ctx.MariaCommand());
-        await ctx.Verify.ExecuteAsync(guardian.EmailVerificationId, ctx.Email.LastCode);
-        if (!guardianAccepted)
-        {
-            await ctx.Context.Patients.ExecuteUpdateAsync(s => s.SetProperty(p => p.PrivacyAcceptedAt, (DateTime?)null));
-            ctx.Context.ChangeTracker.Clear();
-        }
+        var maria = await ctx.Register.ExecuteAsync(ctx.MariaCommand());
+        await ctx.Verify.ExecuteAsync(maria.EmailVerificationId, ctx.Email.LastCode);
+        var joao = await ctx.Register.ExecuteAsync(
+            ctx.MariaCommand(cpf: "123.456.789-09") with { FirstName = "João", PhoneNumber = "+5511777777777" });
+        await ctx.Verify.ExecuteAsync(joao.EmailVerificationId, ctx.Email.LastCode);
+        var shared = new PatientContactAuthorization(joao.PatientId, maria.ContactId, maria.ContactId);
+        shared.Accept();
+        ctx.Context.Add(shared);
+        await ctx.Context.SaveChangesAsync();
 
-        var dependentId = await ctx.RegisterDependent.ExecuteAsync(new RegisterDependentCommand(
-            ctx.Clinic.ClinicId, guardian.ContactId, "Pedro", "Silva", "111.444.777-35", new DateOnly(2018, 3, 2)));
+        await Assert.ThrowsAsync<KeyNotFoundException>(() =>
+            ctx.RegisterDependent.ExecuteAsync(new RegisterDependentCommand(
+                ctx.Clinic.ClinicId, joao.PatientId, maria.ContactId, PatientRelationship.Parent,
+                "Pedro", "Silva", "111.444.777-35", new DateOnly(2018, 3, 2))));
 
-        var dependent = await ctx.Context.Patients.SingleAsync(p => p.PatientId == dependentId);
-        Assert.Equal(guardianAccepted, dependent.PrivacyAcceptedAt is not null);
+        Assert.Empty(await ctx.Context.PatientGuardianships.ToListAsync());
+    }
+
+    // Dependente cadastrado antes de o responsável legal existir no sistema.
+    [Fact]
+    public async Task AssignGuardian_ShouldRequireTheGuardiansOwnAuthorizedContact_AndHappenOnce()
+    {
+        await using var ctx = await PatientRegistrationTestContext.CreateAsync();
+        var maria = await ctx.Register.ExecuteAsync(ctx.MariaCommand());
+        await ctx.Verify.ExecuteAsync(maria.EmailVerificationId, ctx.Email.LastCode);
+        var joao = await ctx.Register.ExecuteAsync(
+            ctx.MariaCommand(cpf: "123.456.789-09") with { FirstName = "João", PhoneNumber = "+5511777777777" });
+        await ctx.Verify.ExecuteAsync(joao.EmailVerificationId, ctx.Email.LastCode);
+
+        var child = new Patient("Pedro", "Silva", "hmac-pedro", "encrypted-pedro");
+        child.AssignToClinic(ctx.Clinic.ClinicId);
+        child.SetBirthDate(new DateOnly(2018, 3, 2), new DateOnly(2026, 12, 7));
+        var authorization = new PatientContactAuthorization(child.PatientId, maria.ContactId, maria.ContactId);
+        authorization.Accept();
+        ctx.Context.AddRange(child, authorization);
+        await ctx.Context.SaveChangesAsync();
+
+        Task Assign(Guid guardianId, PatientRelationship relationship = PatientRelationship.Parent) =>
+            ctx.AssignGuardian.ExecuteAsync(ctx.Clinic.ClinicId, child.PatientId, guardianId, relationship);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Assign(joao.PatientId));
+        await Assert.ThrowsAsync<ArgumentException>(() => Assign(maria.PatientId, PatientRelationship.Self));
+        await Assert.ThrowsAsync<KeyNotFoundException>(() => Assign(Guid.NewGuid()));
+        await Assign(maria.PatientId, PatientRelationship.LegalGuardian);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Assign(maria.PatientId));
+
+        Assert.Equal(maria.PatientId, (await ctx.Context.PatientGuardianships.SingleAsync()).GuardianPatientId);
+        Assert.Empty(await ctx.Context.PrivacyAcceptances.ToListAsync());
     }
 
     [Fact]
@@ -173,7 +212,7 @@ public class PatientRegistrationUseCaseTests
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             ctx.RegisterDependent.ExecuteAsync(new RegisterDependentCommand(
-                ctx.Clinic.ClinicId, guardian.ContactId, "Pedro", "Silva", "111.444.777-35", new DateOnly(2018, 3, 2))));
+                ctx.Clinic.ClinicId, guardian.PatientId, guardian.ContactId, PatientRelationship.Parent, "Pedro", "Silva", "111.444.777-35", new DateOnly(2018, 3, 2))));
     }
 
     [Fact]
@@ -185,44 +224,7 @@ public class PatientRegistrationUseCaseTests
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             ctx.RegisterDependent.ExecuteAsync(new RegisterDependentCommand(
-                ctx.Clinic.ClinicId, guardian.ContactId, "João", "Silva", "111.444.777-35", new DateOnly(1995, 3, 2))));
-    }
-
-    [Fact]
-    public async Task AcceptPrivacyNotice_ShouldRecordTheTimeAndKeepTheFirstOne()
-    {
-        await using var ctx = await PatientRegistrationTestContext.CreateAsync();
-        var patient = await ctx.AddPatientWithoutAcceptanceAsync();
-        var firstAcceptance = ctx.Time.GetUtcNow().UtcDateTime;
-
-        await ctx.AcceptPrivacyNotice.ExecuteAsync(patient.PatientId, accepted: true);
-        ctx.Time.Advance(TimeSpan.FromDays(1));
-        await ctx.AcceptPrivacyNotice.ExecuteAsync(patient.PatientId, accepted: true);
-
-        var saved = await ctx.Context.Patients.AsNoTracking().SingleAsync();
-        Assert.Equal(firstAcceptance, saved.PrivacyAcceptedAt);
-        Assert.Equal(DateTimeKind.Utc, saved.PrivacyAcceptedAt!.Value.Kind);
-    }
-
-    [Fact]
-    public async Task AcceptPrivacyNotice_WhenNotAccepted_ShouldThrowAndRecordNothing()
-    {
-        await using var ctx = await PatientRegistrationTestContext.CreateAsync();
-        var patient = await ctx.AddPatientWithoutAcceptanceAsync();
-
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            ctx.AcceptPrivacyNotice.ExecuteAsync(patient.PatientId, accepted: false));
-
-        Assert.Null((await ctx.Context.Patients.AsNoTracking().SingleAsync()).PrivacyAcceptedAt);
-    }
-
-    [Fact]
-    public async Task AcceptPrivacyNotice_WithUnknownPatient_ShouldThrowKeyNotFound()
-    {
-        await using var ctx = await PatientRegistrationTestContext.CreateAsync();
-
-        await Assert.ThrowsAsync<KeyNotFoundException>(() =>
-            ctx.AcceptPrivacyNotice.ExecuteAsync(Guid.NewGuid(), accepted: true));
+                ctx.Clinic.ClinicId, guardian.PatientId, guardian.ContactId, PatientRelationship.Parent, "João", "Silva", "111.444.777-35", new DateOnly(1995, 3, 2))));
     }
 
     [Fact]

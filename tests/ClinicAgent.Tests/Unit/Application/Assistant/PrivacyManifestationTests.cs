@@ -1,0 +1,456 @@
+using System.Text.Json;
+using ClinicAgent.Application.Assistant;
+using ClinicAgent.Application.UseCases.Privacy;
+using ClinicAgent.Domain.Entities;
+using ClinicAgent.Domain.Enums;
+using ClinicAgent.Infrastructure.Persistence.Repositories;
+using ClinicAgent.Tests.Unit.Application.Scheduling;
+using Microsoft.EntityFrameworkCore;
+
+namespace ClinicAgent.Tests.Unit.Application.Assistant;
+
+// O aviso de privacidade na conversa, com o agente de verdade e só o modelo falso. A persistência em SQL Server
+// está em Integration/SqlServer/PrivacyTests.
+public class PrivacyManifestationTests
+{
+    private const string Tool = PrivacyTools.RegisterToolName;
+    private const string NoticeText = "Usamos nome, CPF e e-mail só para o seu atendimento. Dúvidas: dpo@clinica.com ou (11) 98888-7777.";
+
+    private static async Task<AssistantTestContext> CreateAsync(bool publish = true)
+    {
+        var ctx = await AssistantTestContext.CreateAsync();
+
+        if (publish)
+            await PublishAsync(ctx, NoticeText);
+
+        return ctx;
+    }
+
+    private static async Task<PrivacyNotice> PublishAsync(AssistantTestContext ctx, string content)
+    {
+        await using var other = ctx.Scheduling.WithNewContext();
+        return await new PublishPrivacyNoticeUseCase(new PrivacyRepository(other.Context), other.Time)
+            .ExecuteAsync(ctx.Scheduling.Clinic.ClinicId, content, Guid.NewGuid());
+    }
+
+    // Primeira troca de mensagens: o aviso entra na resposta.
+    private static async Task PresentAsync(AssistantTestContext ctx)
+    {
+        ctx.Model.Reply("Olá!");
+        await ctx.SendAsync("Oi");
+    }
+
+    private static Dictionary<string, object?> Accepts(bool value) => new() { ["aceita"] = value };
+
+    private static async Task<List<PrivacyAcceptance>> AcceptancesAsync(AssistantTestContext ctx)
+    {
+        ctx.Scheduling.Context.ChangeTracker.Clear();
+        return await ctx.Scheduling.Context.PrivacyAcceptances.Include(a => a.Notice).OrderBy(a => a.Notice.Version).ToListAsync();
+    }
+
+    private static async Task<List<PrivacyConsentRequest>> RequestsAsync(AssistantTestContext ctx)
+    {
+        ctx.Scheduling.Context.ChangeTracker.Clear();
+        return await ctx.Scheduling.Context.PrivacyConsentRequests.ToListAsync();
+    }
+
+    private static async Task<Patient> AddPatientAsync(
+        AssistantTestContext ctx, string name, bool ownPhone, bool minor = false, Patient? guardian = null)
+    {
+        var s = ctx.Scheduling;
+        var patient = new Patient(name, "Silva", $"hmac-{name}", "cifrado");
+        patient.AssignToClinic(s.Clinic.ClinicId);
+        patient.SetBirthDate(minor ? new DateOnly(2018, 3, 2) : new DateOnly(1985, 3, 2), SchedulingTestContext.Monday);
+        patient.SetEmail($"{name}@email.com");
+        patient.MarkEmailAsVerified();
+        var authorization = new PatientContactAuthorization(
+            patient.PatientId, s.Contact.ContactId, ownPhone ? null : s.Contact.ContactId);
+        authorization.Accept();
+        s.Context.AddRange(patient, authorization);
+
+        if (guardian is not null)
+            s.Context.Add(new PatientGuardianship(patient, guardian, PatientRelationship.Parent, s.Time.GetUtcNow().UtcDateTime));
+
+        await s.Context.SaveChangesAsync();
+        return patient;
+    }
+
+    [Fact]
+    public async Task FirstReply_ShouldCarryTheOfficialTextUnchanged_AndPersistTheStep()
+    {
+        await using var ctx = await CreateAsync();
+        ctx.Model.Reply("Olá! Como posso ajudar?").Reply("Temos limpeza de pele.");
+
+        var first = await ctx.SendAsync("Oi");
+        var second = await ctx.SendAsync("Quais serviços vocês têm?");
+
+        // Nem o filtro de dados pessoais mexe no texto oficial.
+        Assert.StartsWith("Olá! Como posso ajudar?", first.Reply);
+        Assert.Contains(NoticeText, first.Reply);
+        Assert.Contains("versão 1", first.Reply);
+        Assert.Contains("Li e aceito", first.Reply);
+
+        // Uma vez só, sem insistir quando o assunto é outro.
+        Assert.Equal("Temos limpeza de pele.", second.Reply);
+
+        var request = Assert.Single(await RequestsAsync(ctx));
+        Assert.Equal((PrivacyRequestStatus.Awaiting, ctx.Scheduling.Patient.PatientId), (request.Status, request.PatientId));
+        Assert.Equal((await ctx.MessagesAsync())[1].MessageId, request.NoticeMessageId);
+        Assert.Empty(await AcceptancesAsync(ctx));
+    }
+
+    [Fact]
+    public async Task WithoutPublishedNotice_ShouldPresentAndRecordNothing()
+    {
+        await using var ctx = await CreateAsync(publish: false);
+        ctx.Model.Reply("Olá!").CallTool(Tool, Accepts(true)).Reply("Seu aceite foi registrado.");
+
+        var first = await ctx.SendAsync("Oi");
+        var second = await ctx.SendAsync("Li e aceito");
+
+        Assert.Equal("Olá!", first.Reply);
+        Assert.Equal(PrivacyTexts.NotRecordedReply, second.Reply);
+        Assert.Empty(await AcceptancesAsync(ctx));
+    }
+
+    [Fact]
+    public async Task ExplicitAcceptance_ShouldRecordWhoWhatWhenAndEvidence()
+    {
+        await using var ctx = await CreateAsync();
+        await PresentAsync(ctx);
+        ctx.Scheduling.Time.Advance(TimeSpan.FromMinutes(5));
+        ctx.Model.CallTool(Tool, Accepts(true)).Reply("Quer marcar uma consulta?");
+
+        var result = await ctx.SendAsync("Li e aceito.", messageId: "wamid-1");
+
+        Assert.Equal($"{PrivacyTexts.AcceptedReply}\n\nQuer marcar uma consulta?", result.Reply);
+        Assert.Contains("\"success\":true", JsonSerializer.Serialize(Assert.Single(ctx.Model.ToolResultsInLastCall()).Result));
+
+        var messages = await ctx.MessagesAsync();
+        var acceptance = Assert.Single(await AcceptancesAsync(ctx));
+        var patientId = ctx.Scheduling.Patient.PatientId;
+        Assert.Equal((ctx.Scheduling.Clinic.ClinicId, patientId, patientId, PatientRelationship.Self),
+            (acceptance.ClinicId, acceptance.PatientId, acceptance.DeclarantPatientId, acceptance.Relationship));
+        Assert.Equal((1, PrivacyNotice.ComputeHash(NoticeText)), (acceptance.Notice.Version, acceptance.NoticeContentHash));
+        Assert.Equal((ctx.Scheduling.Contact.ContactId, ConversationChannel.DevelopmentChat),
+            (acceptance.DeclarantContactId, acceptance.Channel));
+        Assert.Equal((messages[1].MessageId, messages[2].MessageId, "wamid-1", "Li e aceito"),
+            (acceptance.NoticeMessageId, acceptance.EvidenceMessageId, acceptance.EvidenceExternalMessageId, acceptance.EvidenceText));
+        Assert.Equal(AssistantTestContext.Fingerprint.Compute("Li e aceito."), acceptance.EvidenceFingerprint);
+        Assert.Equal(ctx.Scheduling.Time.GetUtcNow().UtcDateTime, acceptance.AcceptedAt);
+        Assert.Equal(DateTimeKind.Utc, acceptance.AcceptedAt.Kind);
+    }
+
+    // O modelo esqueceu a ferramenta: a resposta explícita do paciente é registrada mesmo assim, uma vez.
+    [Fact]
+    public async Task ExplicitAcceptance_WhenModelForgetsTheTool_ShouldStillBeRecorded()
+    {
+        await using var ctx = await CreateAsync();
+        await PresentAsync(ctx);
+        ctx.Model.Reply("Certo!");
+
+        var result = await ctx.SendAsync("Li e aceito");
+
+        Assert.StartsWith(PrivacyTexts.AcceptedReply, result.Reply);
+        Assert.Single(await AcceptancesAsync(ctx));
+        Assert.Equal((Tool, ToolExecutionStatus.Succeeded),
+            Assert.Single((await ctx.ExecutionsAsync()).Select(e => (e.ToolName, e.Status))));
+    }
+
+    [Fact]
+    public async Task ExplicitAcceptance_WhenModelIsDown_ShouldBeRecordedAndConfirmedFromTheDatabase()
+    {
+        await using var ctx = await CreateAsync();
+        await PresentAsync(ctx);
+        ctx.Model.Throw(new HttpRequestException("fora do ar"));
+
+        var result = await ctx.SendAsync("Li e aceito");
+
+        Assert.StartsWith(PrivacyTexts.AcceptedReply, result.Reply);
+        Assert.Single(await AcceptancesAsync(ctx));
+    }
+
+    [Theory]
+    [InlineData("ok")]
+    [InlineData("entendi")]
+    [InlineData("talvez")]
+    [InlineData("sim")]
+    public async Task AmbiguousAnswer_ShouldNeverRecord_EvenIfModelInsists(string message)
+    {
+        await using var ctx = await CreateAsync();
+        await PresentAsync(ctx);
+        ctx.Model.CallTool(Tool, Accepts(true)).Reply("Pronto, seu aceite foi registrado!");
+
+        var result = await ctx.SendAsync(message);
+
+        // A afirmação falsa do modelo sai, e o sistema diz o que falta.
+        Assert.Equal(PrivacyTexts.Reminder, result.Reply);
+        Assert.Empty(await AcceptancesAsync(ctx));
+        Assert.Contains(RegisterPrivacyManifestationUseCase.UnclearMessage, Assert.Single(await ctx.ExecutionsAsync()).Error);
+
+        // Depois do lembrete, uma resposta clara vale.
+        ctx.Model.Reply("Obrigado.");
+        await ctx.SendAsync("aceito");
+        Assert.Single(await AcceptancesAsync(ctx));
+    }
+
+    [Fact]
+    public async Task ToolCall_WithoutAnyManifestation_ShouldRecordNothing()
+    {
+        await using var ctx = await CreateAsync();
+        ctx.Model
+            .CallTool(Tool, Accepts(true)).Reply("Seu aceite foi registrado. Qual serviço?")
+            .CallTool(Tool, Accepts(true)).Reply("Seu aceite foi registrado. Que dia?");
+
+        // Antes de o aviso ser mostrado, nem um "li e aceito" vale.
+        var before = await ctx.SendAsync("Li e aceito");
+        var after = await ctx.SendAsync("Quero marcar uma limpeza");
+
+        Assert.DoesNotContain("foi registrado. Qual", before.Reply);
+        Assert.StartsWith("Qual serviço?", before.Reply);
+        Assert.StartsWith("Que dia?", after.Reply);
+        Assert.EndsWith(PrivacyTexts.Reminder, after.Reply);
+        Assert.Empty(await AcceptancesAsync(ctx));
+        Assert.All(await ctx.ExecutionsAsync(), e => Assert.Equal(ToolExecutionStatus.Failed, e.Status));
+    }
+
+    [Fact]
+    public async Task Refusal_ShouldRecordNoAcceptance_AndStopAsking_UntilThePatientAsks()
+    {
+        await using var ctx = await CreateAsync();
+        await PresentAsync(ctx);
+        ctx.Model
+            .CallTool(Tool, Accepts(false)).Reply("Posso ajudar em algo mais?")
+            .Reply("Temos horário na terça.")
+            .CallTool("ApresentarAvisoPrivacidade").Reply("Claro, segue o aviso.")
+            .Reply("Obrigado.");
+
+        var refused = await ctx.SendAsync("Não aceito");
+        var next = await ctx.SendAsync("Tem horário na terça?");
+
+        Assert.StartsWith(PrivacyTexts.RefusedReply, refused.Reply);
+        Assert.Equal("Temos horário na terça.", next.Reply);
+        Assert.Empty(await AcceptancesAsync(ctx));
+        Assert.Equal(PrivacyRequestStatus.Refused, Assert.Single(await RequestsAsync(ctx)).Status);
+
+        var again = await ctx.SendAsync("Quero ver o aviso de novo");
+        await ctx.SendAsync("Li e aceito");
+
+        Assert.Contains(NoticeText, again.Reply);
+        Assert.Single(await AcceptancesAsync(ctx));
+        var request = Assert.Single(await RequestsAsync(ctx));
+        Assert.Equal(PrivacyRequestStatus.Accepted, request.Status);
+        Assert.NotNull(request.RefusedAt); // a recusa anterior continua registrada
+    }
+
+    [Fact]
+    public async Task InterruptedConversation_ShouldResumeFromThePersistedStep()
+    {
+        await using var ctx = await CreateAsync();
+        await PresentAsync(ctx);
+        ctx.Scheduling.Time.Advance(TimeSpan.FromDays(3));
+        ctx.Model.CallTool(Tool, Accepts(true)).Reply("Obrigado.");
+
+        // Outra requisição, sem nada em memória.
+        await using var other = ctx.Scheduling.WithNewContext();
+        await ctx.CreateUseCase(other).ExecuteAsync(ctx.Session, "Li e aceito");
+
+        Assert.Single(await AcceptancesAsync(ctx));
+    }
+
+    // A requisição caiu depois de gravar o aceite e antes de responder. Reenviar confirma pelo banco, sem repetir.
+    [Fact]
+    public async Task CrashAfterRecording_ShouldConfirmFromTheDatabase_WithoutDuplicating()
+    {
+        await using var ctx = await CreateAsync();
+        await PresentAsync(ctx);
+        using var request = new CancellationTokenSource();
+        ctx.Model.CallTool(Tool, Accepts(true)).Run(async () =>
+        {
+            await request.CancelAsync();
+            request.Token.ThrowIfCancellationRequested();
+        }, "");
+        await using (var other = ctx.Scheduling.WithNewContext())
+        {
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                ctx.CreateUseCase(other).ExecuteAsync(ctx.Session, "Li e aceito", "m1", request.Token));
+        }
+
+        await ctx.Scheduling.Context.ToolExecutions.ExecuteUpdateAsync(
+            set => set.SetProperty(e => e.Status, ToolExecutionStatus.Started));
+        ctx.Scheduling.Context.ChangeTracker.Clear();
+        ctx.Scheduling.Time.Advance(ctx.Options.TurnLease + TimeSpan.FromSeconds(1));
+        var modelCalls = ctx.Model.Calls.Count;
+
+        var result = await ctx.SendAsync("Li e aceito", messageId: "m1");
+
+        Assert.StartsWith(PrivacyTexts.AcceptedReply, result.Reply);
+        Assert.Equal(modelCalls, ctx.Model.Calls.Count);
+        Assert.Single(await AcceptancesAsync(ctx));
+        Assert.Equal(ToolExecutionStatus.Succeeded, Assert.Single(await ctx.ExecutionsAsync()).Status);
+    }
+
+    [Fact]
+    public async Task SameMessageAgain_ShouldNotDuplicateTheAcceptance()
+    {
+        await using var ctx = await CreateAsync();
+        await PresentAsync(ctx);
+        ctx.Model
+            .CallTools((Tool, Accepts(true)), (Tool, Accepts(true))).Reply("Obrigado.")
+            .CallTool(Tool, Accepts(true)).Reply("Seu aceite já está registrado.");
+
+        var first = await ctx.SendAsync("Li e aceito", messageId: "m1");
+        var repeated = await ctx.SendAsync("Li e aceito", messageId: "m1");
+        var newMessage = await ctx.SendAsync("Li e aceito", messageId: "m2");
+
+        Assert.True(repeated.Duplicate);
+        Assert.Equal(first.Reply, repeated.Reply);
+        Assert.Equal("Seu aceite já está registrado.", newMessage.Reply); // verdade: já estava
+        Assert.Single(await AcceptancesAsync(ctx));
+    }
+
+    [Fact]
+    public async Task AcceptingAppointment_ShouldNotCountAsPrivacyAcceptance()
+    {
+        await using var ctx = await CreateAsync();
+        await PresentAsync(ctx);
+        ctx.Model
+            .Reply("Tenho terça às 9h. Pode ser?")
+            .CallTool("MarcarConsulta", ctx.BookArguments()).Reply("Reservei terça às 9h. Confirma?");
+
+        await ctx.SendAsync("Quero marcar uma limpeza");
+        await ctx.SendAsync("Aceito");
+
+        // Marcou sem aceite, e marcar não criou um.
+        Assert.Single(await ctx.AppointmentsAsync());
+        Assert.Empty(await AcceptancesAsync(ctx));
+        Assert.Equal(PrivacyRequestStatus.Awaiting, Assert.Single(await RequestsAsync(ctx)).Status);
+    }
+
+    [Fact]
+    public async Task NewVersion_ShouldBePresentedAgain_AndKeepTheOldAcceptance()
+    {
+        await using var ctx = await CreateAsync();
+        await PresentAsync(ctx);
+        ctx.Model.Reply("Obrigado.").Reply("Oi de novo!").Reply("Obrigado.");
+        await ctx.SendAsync("Li e aceito");
+
+        await PublishAsync(ctx, "Texto novo do aviso.");
+        var next = await ctx.SendAsync("Oi");
+
+        Assert.Contains("Texto novo do aviso.", next.Reply);
+        Assert.Contains("versão 2", next.Reply);
+        Assert.Single(await AcceptancesAsync(ctx));
+
+        await ctx.SendAsync("Li e aceito");
+        Assert.Equal([1, 2], (await AcceptancesAsync(ctx)).Select(a => a.Notice.Version));
+    }
+
+    // A clínica publicou outra versão entre mostrar o aviso e o paciente responder.
+    [Fact]
+    public async Task AnswerToAReplacedVersion_ShouldNotBeRecorded_AndShowTheNewOne()
+    {
+        await using var ctx = await CreateAsync();
+        await PresentAsync(ctx);
+        await PublishAsync(ctx, "Texto novo do aviso.");
+        ctx.Model.CallTool(Tool, Accepts(true)).Reply("Seu aceite foi registrado.");
+
+        var result = await ctx.SendAsync("Li e aceito");
+
+        Assert.Empty(await AcceptancesAsync(ctx));
+        Assert.DoesNotContain("aceite foi registrado", result.Reply);
+        Assert.Contains("Texto novo do aviso.", result.Reply);
+    }
+
+    [Fact]
+    public async Task TamperedNotice_ShouldNotBePresentedNorAccepted()
+    {
+        await using var ctx = await CreateAsync();
+        await PresentAsync(ctx);
+        await ctx.Scheduling.Context.Database.ExecuteSqlRawAsync("UPDATE PrivacyNotices SET Content = 'Texto trocado'");
+        ctx.Scheduling.Context.ChangeTracker.Clear();
+        ctx.Model.CallTool(Tool, Accepts(true)).Reply("Certo.");
+
+        var result = await ctx.SendAsync("Li e aceito");
+
+        Assert.Equal("Certo.", result.Reply);
+        Assert.Empty(await AcceptancesAsync(ctx));
+    }
+
+    [Fact]
+    public async Task Guardian_ShouldAnswerForSelfAndOwnDependent_WithSeparateRecords()
+    {
+        await using var ctx = await CreateAsync();
+        var maria = ctx.Scheduling.Patient;
+        var pedro = await AddPatientAsync(ctx, "Pedro", ownPhone: false, minor: true, guardian: maria);
+        ctx.Model.Reply("Olá!").Reply("Obrigado.");
+
+        var presented = await ctx.SendAsync("Oi");
+        await ctx.SendAsync("Li e aceito");
+
+        Assert.Contains("vale para Maria e, como responsável, para Pedro", presented.Reply);
+        var acceptances = await AcceptancesAsync(ctx);
+        Assert.Equal(2, acceptances.Count);
+        Assert.All(acceptances, a => Assert.Equal(maria.PatientId, a.DeclarantPatientId));
+        Assert.Equal(PatientRelationship.Parent, acceptances.Single(a => a.PatientId == pedro.PatientId).Relationship);
+    }
+
+    // Lucas é menor e usa o telefone de Maria, mas ninguém disse que ela é a responsável legal.
+    [Fact]
+    public async Task DependentWithoutKnownGuardian_ShouldStayPending()
+    {
+        await using var ctx = await CreateAsync();
+        var lucas = await AddPatientAsync(ctx, "Lucas", ownPhone: false, minor: true);
+        ctx.Model.Reply("Olá!").Reply("Obrigado.");
+
+        await ctx.SendAsync("Oi");
+        await ctx.SendAsync("Li e aceito");
+
+        Assert.Equal(ctx.Scheduling.Patient.PatientId, Assert.Single(await AcceptancesAsync(ctx)).PatientId);
+        Assert.DoesNotContain(await RequestsAsync(ctx), r => r.PatientId == lucas.PatientId);
+    }
+
+    // Dois adultos com o mesmo número: não dá para saber quem respondeu, então ninguém é presumido.
+    [Fact]
+    public async Task TwoAdultsOwningTheSamePhone_ShouldNotProduceAnyAcceptance()
+    {
+        await using var ctx = await CreateAsync();
+        await AddPatientAsync(ctx, "Pedro", ownPhone: false, minor: true, guardian: ctx.Scheduling.Patient);
+        await AddPatientAsync(ctx, "João", ownPhone: true);
+        ctx.Model.Reply("Olá!").CallTool(Tool, Accepts(true)).Reply("Certo.");
+
+        await ctx.SendAsync("Oi");
+        await ctx.SendAsync("Li e aceito");
+
+        Assert.Empty(await AcceptancesAsync(ctx));
+        Assert.Empty(await RequestsAsync(ctx));
+    }
+
+    [Fact]
+    public async Task ConversationWithClinic_ShouldNotRecordAcceptance()
+    {
+        await using var ctx = await CreateAsync();
+        await PresentAsync(ctx);
+        await ctx.SendAsync("Quero falar com um atendente");
+
+        var result = await ctx.SendAsync("Li e aceito");
+
+        Assert.Null(result.Reply);
+        Assert.Empty(await AcceptancesAsync(ctx));
+    }
+
+    [Fact]
+    public async Task LongestNotice_ShouldFitWithoutBeingCut()
+    {
+        await using var ctx = await CreateAsync(publish: false);
+        var content = new string('x', PrivacyNotice.MaxContentLength - 4) + " fim";
+        await PublishAsync(ctx, content);
+        ctx.Model.Reply(new string('y', 5000));
+
+        var result = await ctx.SendAsync("Oi");
+
+        Assert.Equal(ConversationMessage.MaxContentLength, result.Reply!.Length);
+        Assert.Contains(content, result.Reply);
+        Assert.Contains("Não aceito", result.Reply);
+    }
+}

@@ -1,4 +1,6 @@
+using System.Text.Json.Serialization;
 using ClinicAgent.Domain.Entities;
+using ClinicAgent.Domain.Enums;
 
 namespace ClinicAgent.API.DTOs.Patients;
 
@@ -8,8 +10,7 @@ public sealed record RegisterPatientRequest(
     string LastName,
     string Cpf,
     string Email,
-    DateOnly? BirthDate,
-    bool PrivacyNoticeAccepted);
+    DateOnly? BirthDate);
 
 public sealed record RegisterPatientResponse(
     Guid PatientId,
@@ -21,24 +22,29 @@ public sealed record VerifyEmailRequest(Guid EmailVerificationId, string Code);
 public sealed record ResendEmailCodeRequest(Guid EmailVerificationId);
 
 public sealed record RegisterDependentRequest(
+    Guid GuardianPatientId,
     Guid GuardianContactId,
+    [property: JsonConverter(typeof(JsonStringEnumConverter<PatientRelationship>))]
+    PatientRelationship Relationship,
     string FirstName,
     string LastName,
     string Cpf,
     DateOnly BirthDate);
 
-// Accepted confirma que o paciente (ou o responsável) aceitou o aviso desta clínica.
-public sealed record AcceptPrivacyNoticeRequest(bool Accepted);
+// Relationship: "Parent" (mãe ou pai) ou "LegalGuardian" (tutor ou curador).
+public sealed record AssignGuardianRequest(
+    Guid GuardianPatientId,
+    [property: JsonConverter(typeof(JsonStringEnumConverter<PatientRelationship>))]
+    PatientRelationship Relationship);
 
-// O CPF nunca sai na resposta. PrivacyAcceptedAt vazio significa aceite pendente.
+// O CPF nunca sai na resposta.
 public sealed record PatientResponse(
     Guid PatientId,
     string FirstName,
     string LastName,
     string? Email,
     bool IsEmailVerified,
-    DateOnly? BirthDate,
-    DateTime? PrivacyAcceptedAt)
+    DateOnly? BirthDate)
 {
     public static PatientResponse From(Patient patient) => new(
         patient.PatientId,
@@ -46,6 +52,5 @@ public sealed record PatientResponse(
         patient.LastName,
         patient.Email,
         patient.IsEmailVerified,
-        patient.BirthDate,
-        patient.PrivacyAcceptedAt);
+        patient.BirthDate);
 }

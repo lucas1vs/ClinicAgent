@@ -9,7 +9,8 @@ using Microsoft.Extensions.AI;
 
 namespace ClinicAgent.Application.Assistant;
 
-// Protege as operações que alteram dados (marcar, confirmar, remarcar, cancelar) contra repetição:
+// Protege as operações que alteram dados (marcar, confirmar, remarcar, cancelar, responder ao aviso de
+// privacidade) contra repetição:
 // 1. calcula a chave de idempotência (turno + ferramenta + argumentos normalizados);
 // 2. se já existe registro com essa chave, devolve o resultado gravado e não executa de novo;
 // 3. grava o registro com status Started ANTES de executar;
@@ -28,7 +29,8 @@ public sealed class ToolExecutionGuard
 
     public static readonly IReadOnlySet<string> MutatingTools = new HashSet<string>(StringComparer.Ordinal)
     {
-        "MarcarConsulta", "ConfirmarConsulta", "RemarcarConsulta", "CancelarConsulta"
+        "MarcarConsulta", "ConfirmarConsulta", "RemarcarConsulta", "CancelarConsulta",
+        PrivacyTools.RegisterToolName
     };
 
     public const string BlockedByHumanMessage =

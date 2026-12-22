@@ -1,6 +1,8 @@
 using ClinicAgent.Application.Abstractions.Persistence;
 using ClinicAgent.Application.Assistant;
+using ClinicAgent.Application.Services.Privacy;
 using ClinicAgent.Application.UseCases.Appointments;
+using ClinicAgent.Application.UseCases.Privacy;
 using ClinicAgent.Domain.Entities;
 using ClinicAgent.Infrastructure.Persistence.Repositories;
 using ClinicAgent.Infrastructure.Services.Security;
@@ -42,6 +44,9 @@ public sealed class AssistantTestContext : IAsyncDisposable
         s.Cancel,
         s.Time);
 
+    public static ToolExecutionReconciler Reconciler(SchedulingTestContext s) => new(
+        new AppointmentRepository(s.Context), new ClinicRepository(s.Context), new PrivacyRepository(s.Context), s.Time);
+
     // scheduling: outro DbContext (segunda requisição). Os decoradores simulam falhas e corridas.
     public HandleChatMessageUseCase CreateUseCase(
         SchedulingTestContext? scheduling = null,
@@ -51,6 +56,9 @@ public sealed class AssistantTestContext : IAsyncDisposable
     {
         var s = scheduling ?? Scheduling;
         var repository = new ConversationRepository(s.Context);
+        var privacy = new PrivacyRepository(s.Context);
+        var consent = new PrivacyConsentService(
+            privacy, new PatientContactAuthorizationRepository(s.Context), repository, s.Time);
 
         return new HandleChatMessageUseCase(
             new FunctionInvokingChatClient(Model) { AllowConcurrentInvocation = concurrentTools },
@@ -58,7 +66,9 @@ public sealed class AssistantTestContext : IAsyncDisposable
             decorateExecutions?.Invoke(repository) ?? repository,
             new ClinicRepository(s.Context),
             ToolsFactory(s),
-            new ToolExecutionReconciler(new AppointmentRepository(s.Context), new ClinicRepository(s.Context), s.Time),
+            Reconciler(s),
+            new RegisterPrivacyManifestationUseCase(consent, privacy, repository, s.Time),
+            new PrivacyReplyComposer(consent, privacy, s.Time),
             Fingerprint,
             Options,
             s.Time);

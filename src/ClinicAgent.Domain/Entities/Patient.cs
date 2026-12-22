@@ -24,8 +24,9 @@ public class Patient
 
     public DateOnly? BirthDate { get; private set; }
 
-    // Quando o paciente (ou o responsável) aceitou o aviso de privacidade.
-    public DateTime? PrivacyAcceptedAt { get; private set; }
+    // LEGADO, só leitura: data marcada pela equipe no modelo antigo, sem versão do aviso, canal, evidência nem
+    // quem aceitou. Não comprova nada e nunca conta como aceite válido (ver PrivacyAcceptance).
+    public DateTime? LegacyPrivacyAcceptedAt { get; private set; }
 
     public DateTime CreatedAt { get; private set; }
 
@@ -131,10 +132,5 @@ public class Patient
             age--;
 
         return age < AdultAge;
-    }
-
-    public void AcceptPrivacyNotice(DateTime utcNow)
-    {
-        PrivacyAcceptedAt ??= utcNow;
     }
 }

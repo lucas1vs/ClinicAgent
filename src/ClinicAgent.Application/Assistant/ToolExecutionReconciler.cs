@@ -1,5 +1,6 @@
 using System.Text.Json;
 using ClinicAgent.Application.Abstractions.Persistence;
+using ClinicAgent.Application.UseCases.Privacy;
 using ClinicAgent.Domain.Entities;
 using ClinicAgent.Domain.Enums;
 using Microsoft.Extensions.AI;
@@ -11,21 +12,25 @@ namespace ClinicAgent.Application.Assistant;
 // - Marcar / Remarcar: a consulta criada guarda a chave de idempotência; existe = feito.
 // - Confirmar: a consulta está Confirmed = feito; Pending ou Expired = não feito.
 // - Cancelar: a consulta está Cancelled = feito; Pending ou Confirmed = não feito.
+// - Responder ao aviso de privacidade: há aceite ou recusa com esta mensagem como evidência = feito.
 // - Qualquer outro caso: Unknown (a conversa vai para a clínica).
 // O Google Agenda não entra aqui: ele é sincronizado a partir do banco (CalendarSync + rotina automática).
 public sealed class ToolExecutionReconciler
 {
     private readonly IAppointmentRepository _appointmentRepository;
     private readonly IClinicRepository _clinicRepository;
+    private readonly IPrivacyRepository _privacyRepository;
     private readonly TimeProvider _timeProvider;
 
     public ToolExecutionReconciler(
         IAppointmentRepository appointmentRepository,
         IClinicRepository clinicRepository,
+        IPrivacyRepository privacyRepository,
         TimeProvider timeProvider)
     {
         _appointmentRepository = appointmentRepository;
         _clinicRepository = clinicRepository;
+        _privacyRepository = privacyRepository;
         _timeProvider = timeProvider;
     }
 
@@ -96,6 +101,19 @@ public sealed class ToolExecutionReconciler
                 {
                     execution.MarkUnknown($"{context}. A consulta está {appointment.Status}; não dá para concluir.", nowUtc);
                 }
+
+                return;
+            }
+
+            case PrivacyTools.RegisterToolName:
+            {
+                var recorded = await RegisterPrivacyManifestationUseCase.FindRecordedAsync(
+                    _privacyRepository, execution.PatientMessageId);
+
+                if (recorded is not null)
+                    execution.MarkSucceeded(Serialize(ToolResult<PrivacyManifestationInfo>.Ok(PrivacyTools.ToInfo(recorded))), nowUtc);
+                else
+                    execution.MarkNotExecuted($"{context}. Verificado: nenhuma manifestação registrada.", nowUtc);
 
                 return;
             }

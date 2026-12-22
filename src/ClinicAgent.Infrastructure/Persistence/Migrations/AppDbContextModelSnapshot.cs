@@ -437,8 +437,9 @@ namespace ClinicAgent.Infrastructure.Persistence.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("nvarchar(100)");
 
-                    b.Property<DateTime?>("PrivacyAcceptedAt")
-                        .HasColumnType("datetime2");
+                    b.Property<DateTime?>("LegacyPrivacyAcceptedAt")
+                        .HasColumnType("datetime2")
+                        .HasColumnName("PrivacyAcceptedAt");
 
                     b.HasKey("PatientId");
 
@@ -486,6 +487,209 @@ namespace ClinicAgent.Infrastructure.Persistence.Migrations
                         .HasFilter("[Status] IN (0, 1)");
 
                     b.ToTable("PatientContactAuthorizations");
+                });
+
+            modelBuilder.Entity("ClinicAgent.Domain.Entities.PatientGuardianship", b =>
+                {
+                    b.Property<Guid>("PatientGuardianshipId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("DependentPatientId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("GuardianPatientId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("Relationship")
+                        .HasColumnType("int");
+
+                    b.HasKey("PatientGuardianshipId");
+
+                    b.HasIndex("DependentPatientId")
+                        .IsUnique();
+
+                    b.HasIndex("GuardianPatientId");
+
+                    b.ToTable("PatientGuardianships");
+                });
+
+            modelBuilder.Entity("ClinicAgent.Domain.Entities.PrivacyAcceptance", b =>
+                {
+                    b.Property<Guid>("PrivacyAcceptanceId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("AcceptedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("Channel")
+                        .HasColumnType("int");
+
+                    b.Property<Guid>("ClinicId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("ConversationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("DeclarantContactId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("DeclarantPatientId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("EvidenceExternalMessageId")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("EvidenceFingerprint")
+                        .HasMaxLength(64)
+                        .HasColumnType("nchar(64)")
+                        .IsFixedLength();
+
+                    b.Property<Guid>("EvidenceMessageId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("EvidenceText")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("NoticeContentHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nchar(64)")
+                        .IsFixedLength();
+
+                    b.Property<Guid>("NoticeMessageId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("PatientId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("PrivacyNoticeId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("RecordedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("Relationship")
+                        .HasColumnType("int");
+
+                    b.HasKey("PrivacyAcceptanceId");
+
+                    b.HasIndex("ClinicId");
+
+                    b.HasIndex("DeclarantContactId");
+
+                    b.HasIndex("DeclarantPatientId");
+
+                    b.HasIndex("EvidenceMessageId");
+
+                    b.HasIndex("PrivacyNoticeId");
+
+                    b.HasIndex("PatientId", "PrivacyNoticeId")
+                        .IsUnique();
+
+                    b.ToTable("PrivacyAcceptances");
+                });
+
+            modelBuilder.Entity("ClinicAgent.Domain.Entities.PrivacyConsentRequest", b =>
+                {
+                    b.Property<Guid>("PrivacyConsentRequestId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("ClinicId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("ConversationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("DeclarantPatientId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("NoticeMessageId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("PatientId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("PresentedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("PrivacyNoticeId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("PromptMessageId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid?>("RefusalMessageId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime?>("RefusedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("int");
+
+                    b.HasKey("PrivacyConsentRequestId");
+
+                    b.HasIndex("ClinicId");
+
+                    b.HasIndex("DeclarantPatientId");
+
+                    b.HasIndex("PrivacyNoticeId");
+
+                    b.HasIndex("RefusalMessageId");
+
+                    b.HasIndex("PatientId", "PrivacyNoticeId")
+                        .IsUnique();
+
+                    b.ToTable("PrivacyConsentRequests");
+                });
+
+            modelBuilder.Entity("ClinicAgent.Domain.Entities.PrivacyNotice", b =>
+                {
+                    b.Property<Guid>("PrivacyNoticeId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("ClinicId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Content")
+                        .IsRequired()
+                        .HasMaxLength(2800)
+                        .HasColumnType("nvarchar(2800)");
+
+                    b.Property<string>("ContentHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nchar(64)")
+                        .IsFixedLength();
+
+                    b.Property<DateTime>("PublishedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("PublishedByUserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime?>("SupersededAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("Version")
+                        .HasColumnType("int");
+
+                    b.HasKey("PrivacyNoticeId");
+
+                    b.HasIndex("ClinicId")
+                        .IsUnique()
+                        .HasFilter("[SupersededAt] IS NULL");
+
+                    b.HasIndex("ClinicId", "Version")
+                        .IsUnique();
+
+                    b.ToTable("PrivacyNotices");
                 });
 
             modelBuilder.Entity("ClinicAgent.Domain.Entities.Professional", b =>
@@ -1031,6 +1235,100 @@ namespace ClinicAgent.Infrastructure.Persistence.Migrations
                     b.Navigation("Patient");
 
                     b.Navigation("RequestedByContact");
+                });
+
+            modelBuilder.Entity("ClinicAgent.Domain.Entities.PatientGuardianship", b =>
+                {
+                    b.HasOne("ClinicAgent.Domain.Entities.Patient", "Dependent")
+                        .WithMany()
+                        .HasForeignKey("DependentPatientId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("ClinicAgent.Domain.Entities.Patient", "Guardian")
+                        .WithMany()
+                        .HasForeignKey("GuardianPatientId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Dependent");
+
+                    b.Navigation("Guardian");
+                });
+
+            modelBuilder.Entity("ClinicAgent.Domain.Entities.PrivacyAcceptance", b =>
+                {
+                    b.HasOne("ClinicAgent.Domain.Entities.Clinic", null)
+                        .WithMany()
+                        .HasForeignKey("ClinicId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("ClinicAgent.Domain.Entities.Contact", null)
+                        .WithMany()
+                        .HasForeignKey("DeclarantContactId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("ClinicAgent.Domain.Entities.Patient", "Declarant")
+                        .WithMany()
+                        .HasForeignKey("DeclarantPatientId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("ClinicAgent.Domain.Entities.Patient", "Patient")
+                        .WithMany()
+                        .HasForeignKey("PatientId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("ClinicAgent.Domain.Entities.PrivacyNotice", "Notice")
+                        .WithMany()
+                        .HasForeignKey("PrivacyNoticeId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Declarant");
+
+                    b.Navigation("Notice");
+
+                    b.Navigation("Patient");
+                });
+
+            modelBuilder.Entity("ClinicAgent.Domain.Entities.PrivacyConsentRequest", b =>
+                {
+                    b.HasOne("ClinicAgent.Domain.Entities.Clinic", null)
+                        .WithMany()
+                        .HasForeignKey("ClinicId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("ClinicAgent.Domain.Entities.Patient", null)
+                        .WithMany()
+                        .HasForeignKey("DeclarantPatientId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("ClinicAgent.Domain.Entities.Patient", null)
+                        .WithMany()
+                        .HasForeignKey("PatientId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("ClinicAgent.Domain.Entities.PrivacyNotice", null)
+                        .WithMany()
+                        .HasForeignKey("PrivacyNoticeId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("ClinicAgent.Domain.Entities.PrivacyNotice", b =>
+                {
+                    b.HasOne("ClinicAgent.Domain.Entities.Clinic", null)
+                        .WithMany()
+                        .HasForeignKey("ClinicId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("ClinicAgent.Domain.Entities.Professional", b =>

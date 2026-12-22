@@ -57,44 +57,6 @@ public class AppointmentUseCaseTests
         Assert.Contains("e-mail", exception.Message);
     }
 
-    private static Task ClearPrivacyAcceptanceAsync(Scheduling.SchedulingTestContext ctx) =>
-        ctx.Context.Patients.ExecuteUpdateAsync(s => s.SetProperty(p => p.PrivacyAcceptedAt, (DateTime?)null));
-
-    [Fact]
-    public async Task Book_WithoutPrivacyAcceptance_ShouldFailUntilItIsRecorded()
-    {
-        await using var ctx = await CreateAsync();
-        await ClearPrivacyAcceptanceAsync(ctx);
-        await using var request = ctx.WithNewContext();
-
-        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => request.BookAsync(Local(Tuesday, 9)));
-        Assert.Contains("aviso de privacidade", exception.Message);
-        Assert.Empty(await request.Context.Appointments.ToListAsync());
-
-        var patient = await request.Context.Patients.SingleAsync();
-        patient.AcceptPrivacyNotice(ctx.Time.GetUtcNow().UtcDateTime);
-        await request.Context.SaveChangesAsync();
-
-        Assert.Equal(AppointmentStatus.Pending, (await request.BookAsync(Local(Tuesday, 9))).Status);
-    }
-
-    [Fact]
-    public async Task ExistingAppointment_WithoutPrivacyAcceptance_ShouldStillConfirmRescheduleAndCancel()
-    {
-        await using var ctx = await CreateAsync();
-        var appointment = await ctx.BookAsync(Local(Tuesday, 9));
-        await ClearPrivacyAcceptanceAsync(ctx);
-        await using var request = ctx.WithNewContext();
-        var contactId = ctx.Contact.ContactId;
-
-        await request.Confirm.ExecuteAsync(appointment.AppointmentId, contactId);
-        var moved = await request.Reschedule.ExecuteAsync(appointment.AppointmentId, contactId, Local(Tuesday, 14));
-        await request.Cancel.ExecuteAsync(moved.AppointmentId, contactId);
-
-        Assert.Equal(AppointmentStatus.Cancelled,
-            (await request.Context.Appointments.SingleAsync(a => a.AppointmentId == moved.AppointmentId)).Status);
-    }
-
     [Fact]
     public async Task Book_MinorDependentWithoutEmail_ShouldSucceed()
     {
@@ -102,7 +64,6 @@ public class AppointmentUseCaseTests
         var child = new Patient("Pedro", "Silva", "hmac-pedro", "encrypted-pedro");
         child.AssignToClinic(ctx.Clinic.ClinicId);
         child.SetBirthDate(new DateOnly(2018, 3, 2), Monday);
-        child.AcceptPrivacyNotice(ctx.Time.GetUtcNow().UtcDateTime);
         var authorization = new PatientContactAuthorization(child.PatientId, ctx.Contact.ContactId, ctx.Contact.ContactId);
         authorization.Accept();
         ctx.Context.AddRange(child, authorization);

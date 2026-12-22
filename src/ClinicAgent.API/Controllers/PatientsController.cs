@@ -26,6 +26,7 @@ public sealed class PatientsController : ControllerBase
     }
 
     // Cadastro do paciente: cria o cadastro e envia o código de confirmação por e-mail.
+    // Não registra aceite do aviso de privacidade (ver PrivacyController).
     [HttpPost("register")]
     [ProducesResponseType(typeof(RegisterPatientResponse), StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
@@ -42,8 +43,7 @@ public sealed class PatientsController : ControllerBase
             request.LastName,
             request.Cpf,
             request.Email,
-            request.BirthDate,
-            request.PrivacyNoticeAccepted));
+            request.BirthDate));
 
         return CreatedAtAction(
             nameof(GetById),
@@ -75,17 +75,6 @@ public sealed class PatientsController : ControllerBase
         return NoContent();
     }
 
-    // Aceite do aviso de privacidade de um paciente que já tem cadastro na clínica.
-    [HttpPost("{patientId:guid}/privacy-acceptance")]
-    [ProducesResponseType(typeof(PatientResponse), StatusCodes.Status200OK)]
-    [ProducesResponseType(StatusCodes.Status404NotFound)]
-    [ProducesResponseType(StatusCodes.Status409Conflict)]
-    public async Task<ActionResult<PatientResponse>> AcceptPrivacyNotice(
-        Guid patientId,
-        [FromBody] AcceptPrivacyNoticeRequest request,
-        [FromServices] AcceptPrivacyNoticeUseCase useCase) =>
-        Ok(PatientResponse.From(await useCase.ExecuteAsync(patientId, request.Accepted)));
-
     // Responsável cadastra um dependente menor de idade.
     [HttpPost("dependents")]
     [ProducesResponseType(typeof(PatientResponse), StatusCodes.Status201Created)]
@@ -98,7 +87,9 @@ public sealed class PatientsController : ControllerBase
     {
         var dependentId = await useCase.ExecuteAsync(new RegisterDependentCommand(
             currentUser.ClinicId,
+            request.GuardianPatientId,
             request.GuardianContactId,
+            request.Relationship,
             request.FirstName,
             request.LastName,
             request.Cpf,

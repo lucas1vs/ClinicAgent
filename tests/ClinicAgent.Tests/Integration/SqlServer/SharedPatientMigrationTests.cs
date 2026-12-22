@@ -141,25 +141,21 @@ public sealed class SharedPatientMigrationTests : IDisposable
         Assert.Equal(("Maria", "Silva", "pessoa@email.com"), (patient.FirstName, patient.LastName, patient.Email));
         Assert.All(agenda, a => Assert.Equal(patient.PatientId, a.PatientId));
 
-        // Remarcar e cancelar funcionam sem recadastrar; marcar de novo exige antes o aceite do aviso de A.
+        // Remarcar, cancelar e marcar de novo, sem recadastrar.
         var contact = new { contactId = _contact.ContactId };
         var rescheduled = await ReadAsync<AppointmentResponse>(await staff.PostAsJsonAsync(
             $"/api/appointments/{_inA.AppointmentId}/reschedule",
             new { contactId = _contact.ContactId, newStartAt = _inA.StartAt.AddDays(1) }));
         Assert.True((await staff.PostAsJsonAsync(
             $"/api/appointments/{rescheduled.AppointmentId}/cancel", contact)).IsSuccessStatusCode);
-        var newBooking = new
+        var booked = await ReadAsync<AppointmentResponse>(await staff.PostAsJsonAsync("/api/appointments", new
         {
             patientId = patient.PatientId,
             contactId = _contact.ContactId,
             professionalId = _a.Professional.ProfessionalId,
             serviceId = _a.Service.ServiceId,
             startAt = _inA.StartAt.AddDays(2)
-        };
-        Assert.Equal(HttpStatusCode.Conflict, (await staff.PostAsJsonAsync("/api/appointments", newBooking)).StatusCode);
-        Assert.True((await staff.PostAsJsonAsync(
-            $"/api/patients/{patient.PatientId}/privacy-acceptance", new { accepted = true })).IsSuccessStatusCode);
-        var booked = await ReadAsync<AppointmentResponse>(await staff.PostAsJsonAsync("/api/appointments", newBooking));
+        }));
         Assert.True((await staff.PostAsJsonAsync(
             $"/api/appointments/{booked.AppointmentId}/confirm", contact)).IsSuccessStatusCode);
 
@@ -192,9 +188,15 @@ public sealed class SharedPatientMigrationTests : IDisposable
         // O aviso de privacidade cita uma clínica: o aceite fica no original e não passa para a cópia.
         // O e-mail continua confirmado, porque a prova é sobre a pessoa e não sobre a clínica.
         var copy = Assert.Single(patients, p => p.ClinicId == _a.Clinic.ClinicId);
-        Assert.Null(copy.PrivacyAcceptedAt);
+        Assert.Null(copy.LegacyPrivacyAcceptedAt);
         Assert.True(copy.IsEmailVerified);
-        Assert.All(patients.Where(p => p != copy), p => Assert.Equal(PrivacyAcceptedAt, p.PrivacyAcceptedAt));
+        Assert.All(patients.Where(p => p != copy), p => Assert.Equal(PrivacyAcceptedAt, p.LegacyPrivacyAcceptedAt));
+
+        // As datas antigas ficam guardadas, mas nenhuma vira aceite, aviso ou responsável na estrutura nova.
+        Assert.Empty(await db.PrivacyNotices.ToListAsync());
+        Assert.Empty(await db.PrivacyConsentRequests.ToListAsync());
+        Assert.Empty(await db.PrivacyAcceptances.ToListAsync());
+        Assert.Empty(await db.PatientGuardianships.ToListAsync());
 
         // Voltar uma migration não desfaz dados; aplicar de novo não duplica nada.
         await _factory.Database.MigrateAsync(PatientsAssigned);
@@ -213,15 +215,16 @@ public sealed class SharedPatientMigrationTests : IDisposable
         await using var db = _factory.Database.CreateContext();
         var again = new Patient("Maria", "Silva", _cpf.ComputeHmac(Cpf), _cpf.Encrypt(Cpf));
         again.AssignToClinic(_a.Clinic.ClinicId);
-        again.AcceptPrivacyNotice(PrivacyAcceptedAt.AddDays(5));
         db.Add(again);
         await db.SaveChangesAsync();
+        await db.Database.ExecuteSqlAsync(
+            $"UPDATE Patients SET PrivacyAcceptedAt = {PrivacyAcceptedAt.AddDays(5)} WHERE PatientId = {again.PatientId}");
 
         await _factory.Database.MigrateAsync();
 
         Assert.Equal(3, await db.Patients.CountAsync());
         Assert.Equal(PrivacyAcceptedAt.AddDays(5), await db.Patients.Where(p => p.PatientId == again.PatientId)
-            .Select(p => p.PrivacyAcceptedAt).SingleAsync()); // o aceite dado a A continua
+            .Select(p => p.LegacyPrivacyAcceptedAt).SingleAsync()); // o registro antigo de A continua
         Assert.Equal([again.PatientId], await db.Appointments
             .Where(a => a.Professional.ClinicId == _a.Clinic.ClinicId).Select(a => a.PatientId).Distinct().ToListAsync());
         Assert.Equal((2, 1, true, true), await SeenByClinicAAsync());

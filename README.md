@@ -27,7 +27,8 @@ Essa separação é proposital: a IA entende a linguagem, e as regras ficam em c
 | Rotinas automáticas: expiração de reservas, lembretes e sincronização com o Google | | |
 | Histórico de conversas no SQL Server, com operações idempotentes e passagem para atendimento humano | | |
 | Login da equipe (JWT com renovação e revogação), papéis de administrador e recepcionista e isolamento dos dados por clínica | | |
-| Docker Compose (API + SQL Server; Ollama opcional) e 424 testes automatizados (1 depende do Ollama e 8 de um SQL Server real; os 8 rodam no CI) | | |
+| Aviso de privacidade por clínica, versionado, com o aceite dado pelo próprio paciente (ou pelo responsável legal) na conversa e consulta de pendências pela equipe | | |
+| Docker Compose (API + SQL Server; Ollama opcional) e 496 testes automatizados (1 depende do Ollama e 19 de um SQL Server real; os 19 rodam no CI) | | |
 
 ## Destaques técnicos
 
@@ -40,7 +41,8 @@ Essa separação é proposital: a IA entende a linguagem, e as regras ficam em c
 - **Agente com histórico persistente.** `HandleChatMessageUseCase` monta o contexto (prompt + últimas mensagens do SQL Server), oferece as ferramentas via `ChatOptions.Tools` e deixa o loop de tool calling com o `FunctionInvokingChatClient`. Cada mensagem é um turno com controle de concorrência; o mesmo `messageId` não é processado duas vezes.
 - **Operações idempotentes.** Marcar, confirmar, remarcar e cancelar ganham um registro `Started` antes de executar, com chave de idempotência única. Se o resultado ficar desconhecido (queda no meio), o código verifica o estado real no banco em vez de repetir; o evento do Google Agenda tem id derivado da consulta. Detalhes em [`docs/assistente.md`](docs/assistente.md).
 - **Segurança no código, não só no prompt.** CPF, e-mail e telefone são removidos antes de gravar e antes do modelo; pedidos de atendente, urgências, reclamações e exclusão de dados vão para a clínica sem passar pelo modelo; com a conversa na clínica, nenhuma ferramenta roda.
-- **Testes.** Domínio, casos de uso, infraestrutura (persistência com SQLite em memória) e integração da API com `WebApplicationFactory`. Concorrência e migrations são testadas em SQL Server real.
+- **Aceite de privacidade com evidência.** Cada clínica publica versões imutáveis do próprio aviso, com hash. O aceite só nasce de uma mensagem explícita do paciente depois de o texto oficial ter sido mostrado: a IA conduz a conversa, o código decide se a frase vale e grava quem respondeu, por quem, qual versão, quando e em que mensagem. Nenhuma rota da equipe registra aceite. Detalhes em [`docs/regras-de-negocio.md`](docs/regras-de-negocio.md#12-privacidade-lgpd).
+- **Testes.** Domínio, casos de uso, infraestrutura (persistência com SQLite em memória) e integração da API com `WebApplicationFactory`. Concorrência, migrations e o registro do aceite de privacidade são testados em SQL Server real.
 - **CI.** O GitHub Actions compila e roda todos esses testes, com SQL Server, a cada PR.
 
 ## Autorização de contatos vinculados ao paciente
@@ -102,12 +104,13 @@ ClinicAgent/
 
 ### Entidades principais
 
-`Clinic`, `Service`, `Professional`, `WorkingHours`, `ScheduleBlock`, `Patient`, `Contact`, `PatientContactAuthorization`, `EmailVerification`, `Appointment`, `GoogleCalendarConnection`, `Conversation`, `ConversationMessage`, `ToolExecution`, `ClinicMembership`, `UserSession` e `RefreshToken`.
+`Clinic`, `Service`, `Professional`, `WorkingHours`, `ScheduleBlock`, `Patient`, `Contact`, `PatientContactAuthorization`, `PatientGuardianship`, `PrivacyNotice`, `PrivacyConsentRequest`, `PrivacyAcceptance`, `EmailVerification`, `Appointment`, `GoogleCalendarConnection`, `Conversation`, `ConversationMessage`, `ToolExecution`, `ClinicMembership`, `UserSession` e `RefreshToken`.
 
 ### Limitações conhecidas
 
 - **Login sem recuperação de senha por e-mail, sem 2FA e sem limite de tentativas por IP** (o bloqueio é por conta). Veja [`docs/autenticacao.md`](docs/autenticacao.md#limitações-conhecidas).
 - **O paciente não tem login.** As rotas de consulta são usadas pela equipe, que informa em nome de qual contato está agindo.
+- **O aceite de privacidade só pode ser dado pelo chat de demonstração**, porque ainda não há WhatsApp. Até lá, pacientes reais ficam pendentes, o que não impede marcar. Dois adultos cadastrados com o mesmo telefone também ficam pendentes, porque não dá para saber quem respondeu. Veja [`docs/assistente.md`](docs/assistente.md#limitações-conhecidas).
 - **Lembretes e avisos ao paciente ainda não são enviados:** a rotina gera o lembrete e o registra no log, até existir um canal (WhatsApp).
 - **O agente só roda pela rota de demonstração** (`/api/dev/chat`, só em Development, sempre com o contato de demonstração da configuração). Não há rota de chat para o paciente até existir um canal que comprove quem ele é (WhatsApp).
 - **Encaminhamento para a clínica sem aviso:** a conversa muda de estado, mas ninguém é notificado; a equipe vê pela rota `/api/dev/conversations/human`.
@@ -226,7 +229,7 @@ senha `ClinicAgent.Dev123`, marcando "Trust server certificate".
    ```
 
    Não precisam de Google, Gmail nem Ollama. Os testes da API fazem login de verdade, com a autorização ligada.
-   Os de concorrência e de migration precisam de um SQL Server e aparecem como pulados sem ele. Para rodá-los com o
+   Os de concorrência, de migration e do aceite de privacidade precisam de um SQL Server e aparecem como pulados sem ele. Para rodá-los com o
    SQL Server do `docker compose` (cada teste cria e apaga o próprio banco `ClinicAgentTests_...`), no cmd:
 
    ```bat
@@ -301,6 +304,18 @@ Outras rotas de demonstração: `GET /api/dev/conversations/human` (conversas es
 
 Configuração (`Assistant`): `MaxHistoryMessages` (20), `MaxPatientMessageLength` (1000), `ModelTimeoutSeconds` (240), `TurnLeaseSeconds` (300) e `HistoryRetentionDays` (180, para qualquer conversa, inclusive as que estão com a clínica; 0 desliga). Como o agente trata histórico, falhas e dados pessoais: [`docs/assistente.md`](docs/assistente.md).
 
+## Aviso de privacidade
+
+1. **Publique o aviso da clínica** (administrador): `POST /api/clinics/{clinicId}/privacy-notices` com `{ "content": "..." }`. Há um texto sugerido em [`docs/regras-de-negocio.md`](docs/regras-de-negocio.md#12-privacidade-lgpd). Sem aviso publicado, nada é apresentado. Publicar de novo cria a próxima versão, e quem aceitou a anterior volta a ficar pendente.
+2. **O paciente responde na conversa.** Mande "Oi" no [chat de demonstração](#testar-o-assistente-de-ia-ollama): a resposta traz o texto oficial. Depois mande "Li e aceito" ou "Não aceito".
+3. **A equipe consulta** (administrador ou recepcionista):
+   - `GET /api/clinics/{clinicId}/privacy-pending`: pacientes sem aceite da versão vigente;
+   - `GET /api/patients/{id}/privacy`: situação, responsável legal e histórico de aceites, com versão, data, quem respondeu e evidência;
+   - `GET /api/clinics/{clinicId}/privacy-notices`: todas as versões.
+4. **Dependente menor:** o responsável legal é informado no cadastro (`POST /api/patients/dependents`, com `guardianPatientId`, `guardianContactId` e `relationship`, que é `"Parent"` ou `"LegalGuardian"`). Para menores cadastrados antes disso, `PUT /api/patients/{id}/guardian`.
+
+A equipe não registra aceite: não existe rota para isso, e o cadastro não tem mais o campo `privacyNoticeAccepted`.
+
 ## Configurar o Google Agenda
 
 O sistema lê os horários ocupados da agenda do profissional e cria um evento para cada consulta confirmada
@@ -371,6 +386,7 @@ mas confirmar e cancelar continuam funcionando e o evento é ajustado depois.
 - [x] Ferramentas de agendamento para o assistente de IA (tool calling)
 - [x] Agente conversacional com IA local (Ollama, via Microsoft.Extensions.AI), com histórico no SQL Server (rota de demonstração)
 - [x] Login da equipe, papéis e isolamento entre clínicas
+- [x] Aviso de privacidade por clínica, com aceite do paciente pela conversa
 - [ ] Interface de chat para demonstração
 - [ ] Integração com o WhatsApp (Meta)
 
