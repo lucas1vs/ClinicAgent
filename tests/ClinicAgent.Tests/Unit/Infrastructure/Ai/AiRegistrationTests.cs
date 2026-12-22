@@ -118,6 +118,12 @@ public class AiRegistrationTests
     [InlineData("Ai:Model", "   ", "Ai:Model")]
     [InlineData("Ai:MaxToolIterations", "0", "Ai:MaxToolIterations")]
     [InlineData("Ai:MaxToolIterations", "-1", "Ai:MaxToolIterations")]
+    [InlineData("Ai:Model", "modelo:120b-cloud", "Ai:Model")]
+    [InlineData("Ai:Temperature", "3", "Ai:Temperature")]
+    [InlineData("Ai:ContextTokens", "2048", "Ai:ContextTokens")]
+    [InlineData("Ai:MaxOutputTokens", "0", "Ai:MaxOutputTokens")]
+    [InlineData("Ai:KeepAlive", " ", "Ai:KeepAlive")]
+    [InlineData("Ai:ConnectTimeoutSeconds", "0", "Ai:ConnectTimeoutSeconds")]
     public void InvalidSetting_ShouldFailRegistrationWithClearMessage(string key, string value, string expectedInMessage)
     {
         var settings = ValidSettings();

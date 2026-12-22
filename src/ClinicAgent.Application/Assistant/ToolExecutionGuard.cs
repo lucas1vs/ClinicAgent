@@ -17,7 +17,8 @@ namespace ClinicAgent.Application.Assistant;
 // 4. executa e grava Succeeded (com o resultado) ou Failed (recusa da regra de negócio);
 // 5. erro inesperado: o resultado é desconhecido. Descarta as alterações pendentes, verifica o estado
 //    real no banco e só então decide (Succeeded, NotExecuted ou, sem conclusão, Unknown).
-// Também recusa qualquer ferramenta quando a conversa está com a clínica.
+// Também recusa, antes do registro: qualquer ferramenta quando a conversa está com a clínica, argumentos malformados e
+// a confirmação de uma reserva feita nesta mesma mensagem.
 //
 // Concorrência: a chave vai em cada chamada (AIFunctionArguments.Context), sem estado compartilhado. Além
 // disso, as ferramentas usam o mesmo DbContext (não é thread-safe), então o guard roda uma chamada por vez
@@ -42,12 +43,17 @@ public sealed class ToolExecutionGuard
     public const string UnknownOutcomeMessage =
         "Não foi possível confirmar se a operação foi concluída. Não tente de novo; a equipe da clínica vai verificar.";
 
+    public const string ConfirmTooSoonMessage =
+        "Nada foi confirmado: a reserva acabou de ser feita, nesta mesma mensagem. Diga ao paciente o serviço, o dia e o " +
+        "horário reservados e peça que ele confirme. Só chame ConfirmarConsulta depois da resposta dele.";
+
     private readonly Conversation _conversation;
     private readonly Guid _patientMessageId;
     private readonly IToolExecutionRepository _executions;
     private readonly IConversationRepository _conversations;
     private readonly ToolExecutionReconciler _reconciler;
     private readonly TimeProvider _timeProvider;
+    private readonly Func<string, Task<string?>>? _listOptions;
     private readonly SemaphoreSlim _gate = new(1, 1);
 
     public ToolExecutionGuard(
@@ -56,7 +62,8 @@ public sealed class ToolExecutionGuard
         IToolExecutionRepository executions,
         IConversationRepository conversations,
         ToolExecutionReconciler reconciler,
-        TimeProvider timeProvider)
+        TimeProvider timeProvider,
+        Func<string, Task<string?>>? listOptions = null)
     {
         _conversation = conversation;
         _patientMessageId = patientMessageId;
@@ -64,6 +71,7 @@ public sealed class ToolExecutionGuard
         _conversations = conversations;
         _reconciler = reconciler;
         _timeProvider = timeProvider;
+        _listOptions = listOptions;
     }
 
     // As alterações pendentes foram descartadas: quem chamou precisa recarregar a conversa.
@@ -93,8 +101,14 @@ public sealed class ToolExecutionGuard
         if (IsBlocked || HasUnknownOutcome)
             return ToolResult<string>.Fail(IsBlocked ? BlockedByHumanMessage : UnknownOutcomeMessage);
 
+        if (ToolArgumentValidator.Validate(inner, arguments) is { } invalid)
+            return ToolResult<string>.Fail(await ExplainAsync(invalid));
+
         if (!MutatingTools.Contains(inner.Name))
             return await inner.InvokeAsync(arguments, cancellationToken);
+
+        if (inner.Name == "ConfirmarConsulta" && await WasBookedInThisMessageAsync(ReadGuid(arguments, "appointmentId")))
+            return ToolResult<string>.Fail(ConfirmTooSoonMessage);
 
         var key = ComputeKey(_patientMessageId, inner.Name, arguments);
         var existing = await _executions.GetByKeyAsync(key);
@@ -149,6 +163,28 @@ public sealed class ToolExecutionGuard
 
         return json;
     }
+
+    // Quem confirma é o paciente, depois de ver o que foi reservado. Sem isto, o modelo poderia reservar outro horário
+    // e confirmar sozinho na mesma resposta.
+    private async Task<bool> WasBookedInThisMessageAsync(Guid? appointmentId) =>
+        (await _executions.ListByPatientMessageAsync(_patientMessageId)).Any(e =>
+            e is { ToolName: "MarcarConsulta", Status: ToolExecutionStatus.Succeeded, ResultJson: not null } &&
+            ReadAppointmentId(e.ResultJson) == appointmentId);
+
+    private static Guid? ReadAppointmentId(string resultJson)
+    {
+        using var document = JsonDocument.Parse(resultJson);
+        return TryGet(document.RootElement, "data", out var data) && TryGet(data, "appointmentId", out var id) &&
+               id.TryGetGuid(out var value)
+            ? value
+            : null;
+    }
+
+    // Junta ao erro os valores que valem, para o modelo se corrigir na chamada seguinte.
+    private async Task<string> ExplainAsync(ToolArgumentValidator.InvalidArgument invalid) =>
+        _listOptions is not null && await _listOptions(invalid.Name) is { } options
+            ? $"{invalid.Message} {options}"
+            : invalid.Message;
 
     private async Task<object?> ResolveUnknownAsync(ToolExecution execution, string reason)
     {
@@ -275,16 +311,21 @@ public sealed class ToolExecutionGuard
     }
 }
 
-// Ferramenta que passa por ToolExecutionGuard antes de executar.
+// Ferramenta como o modelo a vê: ids trocados por referências curtas, e toda execução passa pelo ToolExecutionGuard.
 public sealed class GuardedAIFunction : DelegatingAIFunction
 {
     private readonly ToolExecutionGuard _guard;
+    private readonly ToolReferences _references;
 
-    public GuardedAIFunction(AIFunction inner, ToolExecutionGuard guard) : base(inner)
+    public GuardedAIFunction(AIFunction inner, ToolExecutionGuard guard, ToolReferences references) : base(inner)
     {
         _guard = guard;
+        _references = references;
+        JsonSchema = ToolReferences.DescribeAsText(inner.JsonSchema);
     }
 
-    protected override ValueTask<object?> InvokeCoreAsync(AIFunctionArguments arguments, CancellationToken cancellationToken) =>
-        new(_guard.InvokeAsync(InnerFunction, arguments, cancellationToken));
+    public override JsonElement JsonSchema { get; }
+
+    protected override async ValueTask<object?> InvokeCoreAsync(AIFunctionArguments arguments, CancellationToken cancellationToken) =>
+        _references.Shorten(await _guard.InvokeAsync(InnerFunction, _references.Resolve(arguments), cancellationToken));
 }

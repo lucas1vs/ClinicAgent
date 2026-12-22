@@ -1,0 +1,8 @@
+# Opcional: abre o Ollama do container só para este computador (127.0.0.1), para rodar a API pelo Visual Studio ou
+# os testes com o modelo real:
+#   docker compose -f docker-compose.yml -f docker-compose.ollama-port.yml up -d sqlserver ollama ollama-model
+# Se já existe um Ollama instalado usando a porta 11434, mude OLLAMA_PORT no .env.
+services:
+  ollama:
+    ports:
+      - "127.0.0.1:${OLLAMA_PORT:-11434}:11434"

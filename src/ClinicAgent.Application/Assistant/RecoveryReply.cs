@@ -16,12 +16,7 @@ public static class RecoveryReply
     // Devolve null quando não há operação concluída para relatar.
     public static string? Build(IEnumerable<ToolExecution> executions)
     {
-        var lines = executions
-            .Where(e => e.Status == ToolExecutionStatus.Succeeded && e.ResultJson is not null)
-            .OrderBy(e => e.StartedAt)
-            .Select(Describe)
-            .Where(line => line is not null)
-            .ToList();
+        var lines = Describe(executions);
 
         if (lines.Count == 0)
             return null;
@@ -33,6 +28,24 @@ public static class RecoveryReply
 
         reply.Append(Closing);
         return reply.ToString();
+    }
+
+    // Uma frase por operação concluída, na ordem em que aconteceram.
+    public static IReadOnlyList<string> Describe(IEnumerable<ToolExecution> executions) => executions
+        .Where(e => e.Status == ToolExecutionStatus.Succeeded && e.ResultJson is not null)
+        .OrderBy(e => e.StartedAt)
+        .Select(Describe)
+        .OfType<string>()
+        .ToList();
+
+    // Início gravado da consulta, no horário da clínica. Null quando a operação não guarda horário.
+    public static DateTime? ReadStart(ToolExecution execution)
+    {
+        if (execution.ResultJson is null)
+            return null;
+
+        using var document = JsonDocument.Parse(execution.ResultJson);
+        return ToolExecutionGuard.TryGet(document.RootElement, "data", out var data) ? ReadStart(data) : null;
     }
 
     // Confirmação do aceite ou da recusa, se foi gravada nesta mensagem.
@@ -48,12 +61,12 @@ public static class RecoveryReply
         if (!ToolExecutionGuard.TryGet(document.RootElement, "data", out var data))
             return null;
 
-        var start = ReadStart(data);
+        var start = ReadStart(data)?.ToString("dd/MM/yyyy 'às' HH:mm", CultureInfo.InvariantCulture);
 
         return execution.ToolName switch
         {
             "MarcarConsulta" when start is not null =>
-                $"Reservei o horário de {start}. A reserva vale por 30 minutos: responda \"confirmo\" para confirmar.",
+                $"Reservei o horário de {start}. {SchedulingClaims.HoldReminder}",
             "ConfirmarConsulta" when start is not null => $"Sua consulta de {start} está confirmada.",
             "RemarcarConsulta" when start is not null => $"Sua consulta foi remarcada para {start}.",
             "CancelarConsulta" => "Sua consulta foi cancelada.",
@@ -62,14 +75,14 @@ public static class RecoveryReply
         };
     }
 
-    private static string? ReadStart(JsonElement data)
+    private static DateTime? ReadStart(JsonElement data)
     {
         if (!ToolExecutionGuard.TryGet(data, "start", out var start) || start.ValueKind != JsonValueKind.String)
             return null;
 
         return DateTime.TryParseExact(start.GetString(), "yyyy-MM-ddTHH:mm", CultureInfo.InvariantCulture,
             DateTimeStyles.None, out var local)
-            ? local.ToString("dd/MM/yyyy 'às' HH:mm", CultureInfo.InvariantCulture)
+            ? local
             : null;
     }
 }

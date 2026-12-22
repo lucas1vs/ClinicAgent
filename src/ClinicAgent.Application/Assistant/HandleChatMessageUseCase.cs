@@ -28,6 +28,7 @@ public sealed record ChatMessageResult(
 // - Aviso de privacidade: o texto oficial e a confirmação do aceite são escritos pelo código. Uma resposta explícita
 //   do paciente é registrada mesmo que o modelo esqueça a ferramenta; uma ambígua nunca é. Se não dá para saber
 //   quem está falando, o paciente é avisado, e a conversa vai para a clínica quando ele responde ou pede o aviso.
+// - O que o modelo diz ter marcado, confirmado, remarcado ou cancelado é conferido com o banco (SchedulingClaims).
 // - Modelo falhou: com operação concluída, responde pelo resultado gravado; sem operação, 503 e o turno
 //   fica Failed (pode ser tentado de novo com o mesmo messageId).
 public sealed class HandleChatMessageUseCase
@@ -219,17 +220,28 @@ public sealed class HandleChatMessageUseCase
 
         var history = await _conversations.ListRecentMessagesAsync(conversation.ConversationId, _options.MaxHistoryMessages);
 
-        var messages = new List<ChatMessage> { new(ChatRole.System, AssistantPrompt.Build(clinic, Now())) };
+        var schedulingTools = _toolsFactory.Create(session);
+        var references = new ToolReferences();
+        var services = (await schedulingTools.ListarServicosAsync()).Data ?? [];
+        var professionals = (await schedulingTools.ListarProfissionaisAsync()).Data ?? [];
+
+        var patientMessages = history.Where(m => m.Role == MessageRole.Patient).Append(turn).Select(m => (m.Content, m.CreatedAt));
+
+        var messages = new List<ChatMessage>
+        {
+            new(ChatRole.System, AssistantPrompt.Build(
+                clinic, Now(), services, professionals, references, patientMessages))
+        };
         messages.AddRange(history.Select(m =>
             new ChatMessage(m.Role == MessageRole.Patient ? ChatRole.User : ChatRole.Assistant, m.Content)));
         messages.Add(new ChatMessage(ChatRole.User, turn.Content));
 
-        var schedulingTools = _toolsFactory.Create(session);
         var handoff = new HandoffTool(conversation, _timeProvider);
         var privacyTools = new PrivacyTools(session, turn.MessageId, _registerPrivacy);
         var guard = new ToolExecutionGuard(
-            conversation, turn.MessageId, _executions, _conversations, _reconciler, _timeProvider);
-        var options = new ChatOptions { Tools = CreateTools(schedulingTools, handoff, privacyTools, guard) };
+            conversation, turn.MessageId, _executions, _conversations, _reconciler, _timeProvider,
+            argument => references.DescribeOptionsAsync(argument, schedulingTools));
+        var options = new ChatOptions { Tools = CreateTools(schedulingTools, handoff, privacyTools, guard, references) };
 
         ChatResponse? response = null;
         Exception? modelError = null;
@@ -246,6 +258,11 @@ public sealed class HandleChatMessageUseCase
             {
                 // Cancelado por quem chamou: o turno fica Processing e é verificado quando o prazo passar.
                 throw;
+            }
+            catch (OperationCanceledException)
+            {
+                modelError = new AssistantModelException(AssistantModelFailure.Timeout,
+                    $"O modelo não terminou em {_options.ModelTimeoutSeconds} s (Assistant:ModelTimeoutSeconds).");
             }
             catch (Exception exception)
             {
@@ -302,8 +319,9 @@ public sealed class HandleChatMessageUseCase
         }
         else
         {
+            var modelText = await VerifySchedulingClaimsAsync(LastText(response), schedulingTools, executions);
             var privacy = await _privacyReplies.ComposeAsync(
-                session, clinic, conversation, turn, response?.Text?.Trim() ?? "", privacyTools.NoticeRequested,
+                session, clinic, conversation, turn, modelText, privacyTools.NoticeRequested,
                 operationCompleted: executions.Any(e => e.Status == ToolExecutionStatus.Succeeded));
             official = privacy.Official;
             onReplyCreated = privacy.OnReplyCreated;
@@ -332,6 +350,26 @@ public sealed class HandleChatMessageUseCase
 
         return new ChatMessageResult(
             conversation.ConversationId, conversation.Status, reply, conversation.IsWithHuman, false);
+    }
+
+    // Só a última mensagem é resposta. O que o modelo escreve entre uma ferramenta e outra ("vou verificar...") não é.
+    private static string LastText(ChatResponse? response) =>
+        response?.Messages.LastOrDefault(m => m.Role == ChatRole.Assistant)?.Text.Trim() ?? "";
+
+    // O modelo não confirma nada por conta própria: o que ele diz sobre a agenda precisa bater com o banco.
+    private static async Task<string> VerifySchedulingClaimsAsync(
+        string text, SchedulingTools tools, IReadOnlyList<ToolExecution> executions)
+    {
+        // Só consulta o banco quando o texto afirma alguma coisa.
+        IReadOnlyList<MyAppointmentInfo> active = [];
+
+        if (SchedulingClaims.HasClaim(text))
+        {
+            var current = await tools.ListarMinhasConsultasAsync();
+            active = current.Data ?? [];
+        }
+
+        return ToolReferences.RemoveFrom(SchedulingClaims.Verify(text, executions, active));
     }
 
     // O paciente respondeu ao aviso de forma explícita e o modelo não chamou a ferramenta (ou caiu antes): o
@@ -458,7 +496,8 @@ public sealed class HandleChatMessageUseCase
     }
 
     private static List<AITool> CreateTools(
-        SchedulingTools schedulingTools, HandoffTool handoff, PrivacyTools privacyTools, ToolExecutionGuard guard)
+        SchedulingTools schedulingTools, HandoffTool handoff, PrivacyTools privacyTools, ToolExecutionGuard guard,
+        ToolReferences references)
     {
         var tools = SchedulingToolNames
             .Select(name => CreateFunction(schedulingTools, name))
@@ -466,7 +505,7 @@ public sealed class HandleChatMessageUseCase
             .Append(CreateFunction(privacyTools, nameof(PrivacyTools.ApresentarAvisoPrivacidade)))
             .Append(CreateFunction(privacyTools, nameof(PrivacyTools.RegistrarManifestacaoPrivacidadeAsync)));
 
-        return tools.Select(tool => (AITool)new GuardedAIFunction(tool, guard)).ToList();
+        return tools.Select(tool => (AITool)new GuardedAIFunction(tool, guard, references)).ToList();
     }
 
     private static AIFunction CreateFunction(object target, string method) =>

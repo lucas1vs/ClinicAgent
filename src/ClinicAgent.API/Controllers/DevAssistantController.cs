@@ -62,7 +62,7 @@ public sealed class DevAssistantController : ControllerBase
 
         if (useCase is null)
             throw new AssistantUnavailableException(
-                "A IA está desligada. Ligue com Ai:Enabled=true e Ai:Model (veja o README).");
+                "A IA está desligada (Ai:Enabled=false). Veja o README.");
 
         if (string.IsNullOrWhiteSpace(options.DemoContactPhone))
             throw new AssistantUnavailableException(

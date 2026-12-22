@@ -111,7 +111,7 @@ Toda rota exige login, a menos que tenha `[AllowAnonymous]`. Um teste compara a 
 | `GET /api/google-calendar/callback` | O navegador volta do Google sem token. Só aceita o `state` assinado, com 15 minutos de validade, gerado para um administrador da clínica do profissional |
 | `POST /api/dev/chat` | Só em Development. Simula o paciente; clínica e contato vêm da configuração do servidor |
 | `POST /api/dev/test-email` | Só em Development. Diagnóstico do envio de e-mail |
-| `GET /health/database` e Swagger | Só em Development |
+| `GET /health/database`, `GET /health/ai` e Swagger | Só em Development |
 
 ## Como o isolamento funciona
 

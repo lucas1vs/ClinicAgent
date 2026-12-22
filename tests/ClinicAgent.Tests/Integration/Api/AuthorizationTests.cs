@@ -20,6 +20,7 @@ public class AuthorizationTests : IClassFixture<DevelopmentApiFactory>
     // As únicas rotas abertas. Uma rota nova sem login faz este teste falhar.
     private static readonly string[] AnonymousRoutes =
     [
+        "GET /health/ai",
         "GET /health/database",
         "GET api/google-calendar/callback",
         "POST api/auth/login",

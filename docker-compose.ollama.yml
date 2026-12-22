@@ -1,16 +1,16 @@
-# Opcional: liga a IA da API do container usando o Ollama instalado no seu computador.
-# O docker-compose.yml principal continua funcionando sem Ollama; este arquivo só é usado se você pedir:
+# Opcional: usa o Ollama instalado no seu computador (por exemplo, com placa de vídeo) em vez do container.
 #   docker compose -f docker-compose.yml -f docker-compose.ollama.yml up -d --build
-# Precisa de AI_MODEL no .env (ou no ambiente) com um modelo do "ollama list"; sem ele a API não sobe.
+# Baixe o modelo nele antes: ollama pull <modelo>. O nome tem que ser o mesmo do AI_MODEL.
 services:
+  # Os containers do Ollama deixam de subir.
+  ollama:
+    profiles: ["container"]
+  ollama-model:
+    profiles: ["container"]
+
   api:
     environment:
-      Ai__Enabled: "true"
       Ai__Endpoint: ${AI_ENDPOINT:-http://host.docker.internal:11434}
-      Ai__Model: ${AI_MODEL:-}
-      # Clínica atendida e telefone do contato da rota de demonstração (/api/dev/chat).
-      Assistant__ClinicId: ${ASSISTANT_CLINIC_ID:-00000000-0000-0000-0000-000000000000}
-      Assistant__DemoContactPhone: ${ASSISTANT_DEMO_PHONE:-}
     extra_hosts:
       # No Docker Desktop (Windows/Mac) host.docker.internal já existe; isto cobre o Docker no Linux.
       - "host.docker.internal:host-gateway"
