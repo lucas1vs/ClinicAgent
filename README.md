@@ -26,7 +26,8 @@ Essa separação é proposital: a IA entende a linguagem, e as regras ficam em c
 | Google Agenda por profissional (OAuth): horários ocupados, evento ao confirmar, ajuste ao remarcar e cancelar | | |
 | Rotinas automáticas: expiração de reservas, lembretes e sincronização com o Google | | |
 | Histórico de conversas no SQL Server, com operações idempotentes e passagem para atendimento humano | | |
-| Docker Compose (API + SQL Server; Ollama opcional) e 353 testes automatizados (1 depende do Ollama e fica desligado por padrão) | | |
+| Login da equipe (JWT com renovação e revogação), papéis de administrador e recepcionista e isolamento dos dados por clínica | | |
+| Docker Compose (API + SQL Server; Ollama opcional) e 401 testes automatizados (1 depende do Ollama e fica desligado por padrão) | | |
 
 ## Destaques técnicos
 
@@ -34,6 +35,7 @@ Essa separação é proposital: a IA entende a linguagem, e as regras ficam em c
 - **Reserva temporária.** A consulta nasce `Pending` e segura o horário por 30 minutos. Sem confirmação, uma rotina automática a marca como `Expired` e o horário volta a ficar livre. Um índice único no banco impede duas consultas ativas no mesmo horário do mesmo profissional.
 - **Disponibilidade real.** Horário livre = expediente do profissional, menos bloqueios, menos consultas ativas, menos eventos do Google Agenda. Se o Google ficar fora do ar, marcar falha com 503 em vez de arriscar marcação dupla.
 - **Dados sensíveis.** CPF guardado com AES-GCM e buscado por HMAC; código de verificação do e-mail com validade, limite de tentativas e de reenvios; acesso de cada profissional ao Google Agenda guardado criptografado.
+- **Isolamento entre clínicas.** A clínica ativa vem só do token, e um filtro global no EF Core aplica essa clínica a todas as consultas. Um id de outra clínica, na URL ou no corpo, responde 404 como se não existisse. Toda rota exige login por padrão, e logout, desativação e troca de papel valem na hora. Detalhes em [`docs/autenticacao.md`](docs/autenticacao.md).
 - **Ferramentas para a IA (tool calling).** `Application/Assistant/SchedulingTools` expõe as ações de agendamento como métodos com descrição para o LLM. Cada ferramenta só chama um caso de uso existente; a identidade de quem conversa (`AssistantSession`, com clínica e contato) vem do servidor, nunca do LLM, e os ids que o LLM envia são conferidos contra a clínica da sessão.
 - **Agente com histórico persistente.** `HandleChatMessageUseCase` monta o contexto (prompt + últimas mensagens do SQL Server), oferece as ferramentas via `ChatOptions.Tools` e deixa o loop de tool calling com o `FunctionInvokingChatClient`. Cada mensagem é um turno com controle de concorrência; o mesmo `messageId` não é processado duas vezes.
 - **Operações idempotentes.** Marcar, confirmar, remarcar e cancelar ganham um registro `Started` antes de executar, com chave de idempotência única. Se o resultado ficar desconhecido (queda no meio), o código verifica o estado real no banco em vez de repetir; o evento do Google Agenda tem id derivado da consulta. Detalhes em [`docs/assistente.md`](docs/assistente.md).
@@ -64,6 +66,7 @@ Qualquer transição fora dessas regras lança `InvalidOperationException`, e as
 
 - C# e .NET 10 (LTS), ASP.NET Core (Web API, Swagger)
 - Entity Framework Core com SQL Server (migrations)
+- ASP.NET Core Identity e JWT Bearer
 - FluentValidation
 - Google Calendar API com OAuth 2.0 (Google.Apis.Auth)
 - MailKit (envio de e-mail pelo Gmail)
@@ -83,7 +86,7 @@ ClinicAgent/
 │   └── ClinicAgent.API/             Endpoints, configuração e injeção de dependência
 ├── tests/
 │   └── ClinicAgent.Tests/           Testes automatizados (xUnit)
-├── docs/                        regras-de-negocio.md e assistente.md
+├── docs/                        regras-de-negocio.md, assistente.md e autenticacao.md
 ├── docker-compose.yml
 └── ClinicAgent.sln
 ```
@@ -91,20 +94,21 @@ ClinicAgent/
 | Projeto | Responsabilidade |
 |---------|------------------|
 | `ClinicAgent.Domain` | `Entities/`, `Enums/`, `ValueObjects/` (CPF) e `Policies/` (regras da agenda). As regras de transição de estado ficam dentro das entidades. |
-| `ClinicAgent.Application` | `UseCases/<Funcionalidade>`, `Validators/`, `Services/Scheduling` (disponibilidade), `Abstractions/Persistence` (repositórios), `Abstractions/Services` (agenda, e-mail, CPF, notificações) e `Assistant/` (agente, ferramentas, idempotência e dados pessoais). |
-| `ClinicAgent.Infrastructure` | `Persistence/` (contexto, configurações, migrations e repositórios), `Services/Calendar`, `Services/Email`, `Services/Security`, `Services/Notifications` e `BackgroundJobs/`. |
-| `ClinicAgent.API` | `Controllers/`, `DTOs/<Funcionalidade>`, tratamento de erros e `Program.cs`. |
+| `ClinicAgent.Application` | `UseCases/<Funcionalidade>`, `Validators/`, `Services/Scheduling` (disponibilidade), `Abstractions/Persistence` (repositórios), `Abstractions/Services` (agenda, e-mail, CPF, notificações), `Abstractions/Security` (usuário e clínica ativos) e `Assistant/` (agente, ferramentas, idempotência e dados pessoais). |
+| `ClinicAgent.Infrastructure` | `Persistence/` (contexto, configurações, migrations e repositórios), `Services/Calendar`, `Services/Email`, `Services/Security`, `Services/Notifications`, `Identity/` (usuários, senhas e tokens) e `BackgroundJobs/`. |
+| `ClinicAgent.API` | `Controllers/`, `DTOs/<Funcionalidade>`, `Security/` (políticas, contexto autenticado e filtro por clínica), tratamento de erros e `Program.cs`. |
 | `ClinicAgent.Tests` | `Unit/Domain`, `Unit/Application`, `Unit/Infrastructure` (SQLite em memória) e `Integration/Api`. |
 
 ### Entidades principais
 
-`Clinic`, `Service`, `Professional`, `WorkingHours`, `ScheduleBlock`, `Patient`, `Contact`, `PatientContactAuthorization`, `EmailVerification`, `Appointment`, `GoogleCalendarConnection`, `Conversation`, `ConversationMessage` e `ToolExecution`.
+`Clinic`, `Service`, `Professional`, `WorkingHours`, `ScheduleBlock`, `Patient`, `Contact`, `PatientContactAuthorization`, `EmailVerification`, `Appointment`, `GoogleCalendarConnection`, `Conversation`, `ConversationMessage`, `ToolExecution`, `ClinicMembership`, `UserSession` e `RefreshToken`.
 
 ### Limitações conhecidas
 
-- **A API ainda não tem autenticação.** As rotas recebem os ids (inclusive o do contato) no corpo da requisição. Ela serve para desenvolvimento e demonstração, não para uso em produção.
+- **Login sem recuperação de senha por e-mail, sem 2FA e sem limite de tentativas por IP** (o bloqueio é por conta). Veja [`docs/autenticacao.md`](docs/autenticacao.md#limitações-conhecidas).
+- **O paciente não tem login.** As rotas de consulta são usadas pela equipe, que informa em nome de qual contato está agindo.
 - **Lembretes e avisos ao paciente ainda não são enviados:** a rotina gera o lembrete e o registra no log, até existir um canal (WhatsApp).
-- **O agente só roda pela rota de demonstração** (`/api/dev/chat`, só em Development, sempre com o contato de demonstração da configuração). Não há rota pública de chat enquanto a API não tiver autenticação.
+- **O agente só roda pela rota de demonstração** (`/api/dev/chat`, só em Development, sempre com o contato de demonstração da configuração). Não há rota de chat para o paciente até existir um canal que comprove quem ele é (WhatsApp).
 - **Encaminhamento para a clínica sem aviso:** a conversa muda de estado, mas ninguém é notificado; a equipe vê pela rota `/api/dev/conversations/human`.
 - Outras limitações do agente (filtro de dados pessoais por padrões, orientação de saúde não auditada no texto do modelo, evento órfão no Google) estão em [`docs/assistente.md`](docs/assistente.md#limitações-conhecidas).
 
@@ -176,6 +180,20 @@ senha `ClinicAgent.Dev123`, marcando "Trust server certificate".
    cd ../..
    ```
 
+   Login: a chave que assina os tokens e o primeiro administrador (sem conta padrão; veja [`docs/autenticacao.md`](docs/autenticacao.md)):
+
+   ```bash
+   cd src/ClinicAgent.API
+   # Em Development é opcional: sem ela a API usa uma chave temporária. Fora de Development é obrigatória.
+   dotnet user-secrets set "Jwt:SigningKey" "$(openssl rand -base64 48)"
+   dotnet user-secrets set "Bootstrap:AdminEmail" "voce@clinica.com"
+   dotnet user-secrets set "Bootstrap:AdminPassword" "<senha inicial>"
+   dotnet user-secrets set "Bootstrap:ClinicName" "Nome da Clínica"
+   dotnet user-secrets set "Bootstrap:ClinicPhoneNumber" "+5561999999999"
+   dotnet user-secrets set "Bootstrap:ClinicAddress" "Endereço"
+   cd ../..
+   ```
+
    Não troque as chaves do CPF depois de cadastrar pacientes: sem a chave antiga não dá para ler os CPFs gravados.
 
    Google Agenda (opcional; sem ele o sistema usa só os horários do banco). Veja [Configurar o Google Agenda](#configurar-o-google-agenda).
@@ -194,6 +212,8 @@ senha `ClinicAgent.Dev123`, marcando "Trust server certificate".
 
    Em desenvolvimento, o Swagger fica disponível e `GET /health/database` confirma a conexão com o banco.
 
+   As outras rotas exigem login: veja [Entrar na API](#entrar-na-api).
+
    Para testar o cadastro com OTP: `POST /api/patients/register` envia o código para o e-mail,
    `POST /api/patients/verify-email` confirma e `POST /api/patients/resend-email-code` reenvia (1 por minuto, até 5 vezes).
    O código vale 5 minutos e aceita até 5 tentativas erradas.
@@ -203,6 +223,19 @@ senha `ClinicAgent.Dev123`, marcando "Trust server certificate".
    ```bash
    dotnet test
    ```
+
+   Não precisam de SQL Server, Google, Gmail nem Ollama. Os testes da API fazem login de verdade, com a autorização ligada.
+   Só os de segurança: `dotnet test --filter "FullyQualifiedName~Authentication|FullyQualifiedName~Authorization|FullyQualifiedName~ClinicIsolation|FullyQualifiedName~ClinicUsers"`.
+
+## Entrar na API
+
+1. **Crie o primeiro administrador** com a seção `Bootstrap` (user-secrets ou `.env` no Docker) e suba a API. O log mostra o id da clínica. Se a clínica já está cadastrada, basta informar o telefone dela em `Bootstrap:ClinicPhoneNumber`.
+2. **Entre:** `POST /api/auth/login` com `email`, `password` e `clinicId`. No Swagger, cole o `accessToken` no botão **Authorize**.
+3. **Troque a senha** em `POST /api/auth/change-password` e remova a seção `Bootstrap`.
+4. **Renove** com `POST /api/auth/refresh` (o token de acesso dura 15 minutos) e **saia** com `POST /api/auth/logout`.
+5. **Cadastre a equipe** em `POST /api/clinics/{clinicId}/users`, ou associe quem já tem usuário em `POST /api/clinics/{clinicId}/users/associations`.
+
+Papéis: `ClinicAdmin` faz tudo na própria clínica; `Receptionist` vê a agenda e cuida de consultas e pacientes. Tabela completa, chaves JWT, atualização de um banco existente e funcionamento do isolamento em [`docs/autenticacao.md`](docs/autenticacao.md).
 
 ## Configurar o envio de e-mail (código de verificação)
 
@@ -236,7 +269,7 @@ Essa rota só existe em desenvolvimento. Sem a senha de app, o código do cadast
 O agente fica **desligado por padrão** e o Docker principal funciona sem Ollama. Para testar localmente:
 
 1. Instale o [Ollama](https://ollama.com), baixe um modelo com suporte a ferramentas (ex.: `ollama pull qwen2.5:7b`) e confira o nome com `ollama list`.
-2. Cadastre a clínica (`POST /api/clinics`), um serviço, um profissional com expediente e um paciente com telefone (`POST /api/patients/register`, confirmando o e-mail).
+2. [Entre na API](#entrar-na-api) como administrador e cadastre um serviço, um profissional com expediente e um paciente com telefone (`POST /api/patients/register`, confirmando o e-mail).
 3. Ligue a IA e aponte o assistente para a clínica e o telefone do paciente, com user-secrets no projeto `ClinicAgent.API`:
 
    ```bash
@@ -255,7 +288,7 @@ O agente fica **desligado por padrão** e o Docker principal funciona sem Ollama
 
    A resposta traz `conversationId`, `status` (`Assistant` ou `Human`), `reply`, `handedOff` e `duplicate`.
 
-Outras rotas de demonstração: `GET /api/dev/conversations/human` (conversas esperando a clínica), `POST /api/dev/conversations/{id}/return-to-assistant` com `{"returnedBy":"Nome"}` e `DELETE /api/dev/conversations/{id}` (exclusão do histórico).
+Outras rotas de demonstração: `GET /api/dev/conversations/human` (conversas esperando a clínica), `POST /api/dev/conversations/{id}/return-to-assistant` (fica registrado quem está logado) e `DELETE /api/dev/conversations/{id}` (exclusão do histórico, só administrador). As três exigem login; só o chat é anônimo.
 
 Configuração (`Assistant`): `MaxHistoryMessages` (20), `MaxPatientMessageLength` (1000), `ModelTimeoutSeconds` (240), `TurnLeaseSeconds` (300) e `HistoryRetentionDays` (180, para qualquer conversa, inclusive as que estão com a clínica; 0 desliga). Como o agente trata histórico, falhas e dados pessoais: [`docs/assistente.md`](docs/assistente.md).
 
@@ -292,7 +325,7 @@ vê um aviso de "app não verificado" e o app fica limitado a 100 contas.
 
 ### 2. Conectar a agenda de uma clínica
 
-1. `GET /api/professionals/{id}/google-calendar/connect` devolve `authorizationUrl`.
+1. Logado como administrador, `GET /api/professionals/{id}/google-calendar/connect` devolve `authorizationUrl`.
 2. A clínica abre esse link, entra com a conta Google dela e autoriza. O link vale 15 minutos.
 3. O Google volta para `/api/google-calendar/callback`, que mostra "Agenda conectada!".
    A agenda principal da conta (`primary`) passa a ser usada.
@@ -328,6 +361,7 @@ mas confirmar e cancelar continuam funcionando e o evento é ajustado depois.
 - [x] Docker Compose
 - [x] Ferramentas de agendamento para o assistente de IA (tool calling)
 - [x] Agente conversacional com IA local (Ollama, via Microsoft.Extensions.AI), com histórico no SQL Server (rota de demonstração)
+- [x] Login da equipe, papéis e isolamento entre clínicas
 - [ ] Interface de chat para demonstração
 - [ ] Integração com o WhatsApp (Meta)
 

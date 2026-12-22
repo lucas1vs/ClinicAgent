@@ -29,7 +29,7 @@ Quando uma regra mudar, atualize este arquivo no mesmo PR que muda o código.
 - **Antecedência mínima:** 5 horas.
 - **Antecedência máxima:** 30 dias.
 - **Dados obrigatórios para marcar:** nome, CPF e e-mail. O e-mail é confirmado com um código de 6 dígitos (válido por 5 minutos, até 5 tentativas erradas, reenvio a cada 1 minuto e no máximo 5 vezes) antes da primeira marcação. O paciente também recebe o convite do Google Agenda nesse e-mail.
-- **CPF:** validado pelos dígitos verificadores e único no sistema. Se o CPF já tiver cadastro, a resposta é só "fale com a clínica", sem dizer de quem é.
+- **CPF:** validado pelos dígitos verificadores e único em cada clínica (a mesma pessoa em duas clínicas tem dois cadastros separados). Se o CPF já tiver cadastro, a resposta é só "fale com a clínica", sem dizer de quem é.
 - **Dependentes menores:** cadastrados pelo responsável já confirmado, sem e-mail próprio. Dependentes adultos aprovam pelo próprio WhatsApp (entra com a integração do WhatsApp).
 - O CPF é guardado criptografado, com HMAC para busca, como já está no domínio.
 - **Reserva temporária:** ao escolher um horário, a consulta nasce como `Pending` e o horário fica reservado por **30 minutos** aguardando a confirmação do paciente na conversa.
