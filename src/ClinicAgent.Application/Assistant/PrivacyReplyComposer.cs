@@ -138,7 +138,9 @@ public sealed class PrivacyReplyComposer
         var answer = await _consent.ReadAnswerAsync(situation, message);
 
         // Resposta que não foi clara, ou clara mas que não chegou a ser gravada: diz que falta e como responder.
-        if (awaiting.Count > 0 && (claimed || answer.Kind != PrivacyAnswerKind.None))
+        // Se a mensagem concluiu uma operação (um "aceito" que marcou a consulta), ela não era sobre o aviso.
+        if (awaiting.Count > 0 &&
+            (claimed || answer.IsExplicit || (answer.Kind == PrivacyAnswerKind.Unclear && !operationCompleted)))
             return new PrivacyReply(text, PrivacyTexts.Reminder, replyId =>
             {
                 foreach (var subject in awaiting)

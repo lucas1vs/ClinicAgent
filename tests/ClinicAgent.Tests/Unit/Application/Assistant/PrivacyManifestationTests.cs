@@ -1,5 +1,6 @@
 using System.Text.Json;
 using ClinicAgent.Application.Assistant;
+using ClinicAgent.Application.Services.Privacy;
 using ClinicAgent.Application.UseCases.Privacy;
 using ClinicAgent.Domain.Entities;
 using ClinicAgent.Domain.Enums;
@@ -731,6 +732,59 @@ public class PrivacyManifestationTests
 
         Assert.Equal(($"Olá!\n\n{PrivacyTexts.IdentityUnclearReply}", ConversationStatus.Assistant), (result.Reply, result.Status));
         await AssertNothingRecordedAsync(ctx, patients);
+    }
+
+    // O aviso veio junto com uma oferta: um "aceito" sozinho pode ser sobre o horário, então nada é gravado.
+    [Theory]
+    [InlineData("Aceito", 0, 0)]
+    [InlineData("Não aceito", 0, 0)]
+    [InlineData("Li e aceito", 1, 0)]
+    [InlineData("Não aceito o aviso", 0, 1)]
+    public async Task SingleIdentity_NoticeWithAnOffer_ShouldOnlyRecordAClearAnswer(string message, int acceptances, int refusals)
+    {
+        await using var ctx = await CreateAsync();
+        ctx.Model.Reply("Temos disponibilidade na terça-feira. Gostaria de reservar?")
+            .CallTool(Tool, Accepts(!message.StartsWith("Não"))).Reply("Certo.").Reply("Certo.");
+        Assert.Contains(NoticeText, (await ctx.SendAsync("Quero marcar uma limpeza")).Reply);
+
+        var result = await ctx.SendAsync(message);
+
+        Assert.Equal(acceptances, (await AcceptancesAsync(ctx)).Count);
+        Assert.Equal(refusals, (await RefusalsAsync(ctx)).Count);
+
+        if (acceptances + refusals > 0)
+            return;
+
+        // O lembrete trata só do aviso: agora a mesma resposta vale.
+        Assert.Equal($"Certo.\n\n{PrivacyTexts.Reminder}", result.Reply);
+        await ctx.SendAsync(message);
+        Assert.Equal(1, (await AcceptancesAsync(ctx)).Count + (await RefusalsAsync(ctx)).Count);
+    }
+
+    [Fact]
+    public async Task SingleIdentity_AcceptingTheOfferedTime_ShouldBookWithoutRecordingOrReminding()
+    {
+        await using var ctx = await CreateAsync();
+        ctx.Model.Reply("Podemos agendar sua consulta para terça?")
+            .CallTool("MarcarConsulta", ctx.BookArguments()).Reply("Reservei terça às 9h. Confirma?");
+        await ctx.SendAsync("Quero marcar uma limpeza");
+
+        var result = await ctx.SendAsync("Aceito");
+
+        Assert.Equal("Reservei terça às 9h. Confirma?", result.Reply);
+        Assert.Single(await ctx.AppointmentsAsync());
+        Assert.Empty(await AcceptancesAsync(ctx));
+        Assert.Equal(PrivacyRequestStatus.Awaiting, Assert.Single(await RequestsAsync(ctx)).Status);
+    }
+
+    // As frases que o próprio aviso ensina valem sempre, mesmo que o modelo tenha escrito mais alguma coisa.
+    [Theory]
+    [InlineData("Li e aceito")]
+    [InlineData("Não aceito o aviso")]
+    public void PhrasesTaughtByTheNotice_ShouldNotDependOnContext(string phrase)
+    {
+        Assert.Contains($"\"{phrase}\"", PrivacyTexts.Reminder);
+        Assert.True(PrivacyAnswerDetector.Detect(phrase, answersPrompt: false).IsExplicit);
     }
 
     // As mesmas mensagens, com um adulto só no telefone, seguem o fluxo normal.

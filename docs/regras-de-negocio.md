@@ -123,9 +123,9 @@ O assistente ainda não coleta cadastro pela conversa. Como o paciente pode mand
 
 - **Só o paciente, ou o responsável legal do menor, aceita**, respondendo na conversa. A recepção e o administrador não registram aceite por ninguém, e cadastrar um paciente não cria aceite.
 - O sistema anexa o texto oficial à resposta do assistente quando falta o aceite da versão vigente, e guarda que o apresentou. Se a conversa parar, a resposta vale quando o paciente voltar.
-- **Aceite explícito:** "Li e aceito", "Eu aceito o aviso" e frases equivalentes de uma lista fechada. Só "aceito" vale apenas logo depois do aviso ou do lembrete.
+- **Aceite explícito:** "Li e aceito", "Eu aceito o aviso" e frases equivalentes de uma lista fechada. Só "aceito" ou "não aceito" vale apenas logo depois do aviso ou do lembrete, e se a mensagem tratou só disso. Se ela também ofereceu um horário, por exemplo, nada é registrado e o paciente recebe o lembrete.
 - **Resposta ambígua** ("ok", "entendi", "sim", "talvez") não registra nada. Se veio logo depois do aviso, o paciente recebe um lembrete de como responder.
-- **Recusa** ("Não aceito") não gera aceite. O aviso não é mostrado de novo por conta própria, e o paciente pode pedir para vê-lo e mudar de ideia. Cada recusa vira um registro próprio: uma nova apresentação, outra recusa ou um aceite posterior não a apaga.
+- **Recusa** ("Não aceito o aviso") não gera aceite. O aviso não é mostrado de novo por conta própria, e o paciente pode pedir para vê-lo e mudar de ideia. Cada recusa vira um registro próprio: uma nova apresentação, outra recusa ou um aceite posterior não a apaga.
 - **O que fica registrado, no aceite e na recusa:** clínica, paciente, versão e hash do aviso, data e hora em UTC, quem respondeu e a relação com o paciente, canal e evidência (a frase do paciente, os ids da mensagem do aviso e da resposta, e um HMAC da mensagem original). O registro nunca é alterado e continua existindo depois que a conversa é apagada.
 - **O aceite vale para uma clínica e uma versão.** Uma versão nova deixa o paciente pendente de novo, sem apagar o aceite anterior.
 - **Não impede marcar.** Sem aceite o paciente marca normalmente e continua pendente. Marcar ou confirmar uma consulta não é aceite.

@@ -28,7 +28,7 @@ Essa separação é proposital: a IA entende a linguagem, e as regras ficam em c
 | Histórico de conversas no SQL Server, com operações idempotentes e passagem para atendimento humano | | |
 | Login da equipe (JWT com renovação e revogação), papéis de administrador e recepcionista e isolamento dos dados por clínica | | |
 | Aviso de privacidade por clínica, versionado, com o aceite dado pelo próprio paciente (ou pelo responsável legal) na conversa e consulta de pendências pela equipe | | |
-| Docker Compose (API + SQL Server; Ollama opcional) e 570 testes automatizados (1 depende do Ollama e 26 de um SQL Server real; os 26 rodam no CI) | | |
+| Docker Compose (API + SQL Server; Ollama opcional) e 577 testes automatizados (1 depende do Ollama e 26 de um SQL Server real; os 26 rodam no CI) | | |
 
 ## Destaques técnicos
 
@@ -307,7 +307,7 @@ Configuração (`Assistant`): `MaxHistoryMessages` (20), `MaxPatientMessageLengt
 ## Aviso de privacidade
 
 1. **Publique o aviso da clínica** (administrador): `POST /api/clinics/{clinicId}/privacy-notices` com `{ "content": "..." }`. Há um texto sugerido em [`docs/regras-de-negocio.md`](docs/regras-de-negocio.md#12-privacidade-lgpd). Sem aviso publicado, nada é apresentado. Publicar de novo cria a próxima versão, e quem aceitou a anterior volta a ficar pendente.
-2. **O paciente responde na conversa.** Mande "Oi" no [chat de demonstração](#testar-o-assistente-de-ia-ollama): a resposta traz o texto oficial. Depois mande "Li e aceito" ou "Não aceito".
+2. **O paciente responde na conversa.** Mande "Oi" no [chat de demonstração](#testar-o-assistente-de-ia-ollama): a resposta traz o texto oficial. Depois mande "Li e aceito" ou "Não aceito o aviso".
 3. **A equipe consulta** (administrador ou recepcionista):
    - `GET /api/clinics/{clinicId}/privacy-pending`: pacientes sem aceite da versão vigente;
    - `GET /api/patients/{id}/privacy`: situação na versão vigente, última solicitação, responsável legal e histórico de aceites e recusas, com versão, data, quem respondeu e evidência;

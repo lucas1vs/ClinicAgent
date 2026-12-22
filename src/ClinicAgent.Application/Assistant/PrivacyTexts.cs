@@ -27,7 +27,7 @@ public static partial class PrivacyTexts
     private const string NoticeHeader = "Aviso de privacidade da ";
 
     private const string HowToAnswer =
-        "Para aceitar, responda \"Li e aceito\". Para recusar, responda \"Não aceito\". " +
+        "Para aceitar, responda \"Li e aceito\". Para recusar, responda \"Não aceito o aviso\". " +
         "A resposta não impede você de marcar consultas.";
 
     public const string AcceptedReply = "Seu aceite do aviso de privacidade foi registrado. Obrigado!";
@@ -92,6 +92,7 @@ public static partial class PrivacyTexts
 
     // Lista fechada, e a frase tem que ser só isto.
     [GeneratedRegex("^((ola|oi|bom dia|boa tarde|boa noite|tudo bem|seja bem vind[oa]|certo|claro|obrigad[oa]|de nada) ?)+$|" +
+                    "^((claro|certo) )?(segue|aqui esta)( o aviso( de privacidade)?)?$|" +
                     "^(como|em que|no que) (eu )?posso (te |lhe )?ajudar( voce)?( hoje)?$")]
     private static partial Regex CourtesyPattern();
 

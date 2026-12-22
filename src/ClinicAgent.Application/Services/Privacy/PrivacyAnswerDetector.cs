@@ -63,7 +63,7 @@ public static partial class PrivacyAnswerDetector
         return NoticeRequestPattern().IsMatch(text) && !NegationPattern().IsMatch(text);
     }
 
-    // answersPrompt: a última mensagem do assistente foi a que pediu a resposta. Um "aceito" sozinho só vale
+    // answersPrompt: a última mensagem do assistente foi a que pediu a resposta, e tratou só disso. Um "aceito" sozinho só vale
     // aí; em outro ponto da conversa pode ser sobre um horário. "Li e aceito" e "aceito o aviso" valem sempre.
     public static PrivacyAnswer Detect(string message, bool answersPrompt)
     {

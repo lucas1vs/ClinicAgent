@@ -1,4 +1,5 @@
 using ClinicAgent.Application.Abstractions.Persistence;
+using ClinicAgent.Application.Assistant;
 using ClinicAgent.Domain.Entities;
 using ClinicAgent.Domain.Enums;
 
@@ -114,6 +115,16 @@ public sealed class PrivacyConsentService
         var previous = await _conversationRepository.GetLastAssistantMessageBeforeAsync(message.ConversationId, message.Sequence);
         var answersPrompt = previous is not null && awaiting.Any(s => s.Request!.PromptMessageId == previous.MessageId);
 
-        return PrivacyAnswerDetector.Detect(message.Content, answersPrompt);
+        // Um "aceito" sozinho só vale se a mensagem anterior tratou apenas do aviso. Se ela também ofereceu um
+        // horário, por exemplo, a resposta não é clara: nada é registrado e o paciente recebe o lembrete.
+        var onlyPrivacy = answersPrompt &&
+                          PrivacyTexts.ReadPromptContext(previous!.Content) == PrivacyPromptContext.OnlyPrivacy;
+        var answer = PrivacyAnswerDetector.Detect(message.Content, onlyPrivacy);
+
+        if (answer.IsExplicit || !answersPrompt || onlyPrivacy)
+            return answer;
+
+        var unconfirmed = PrivacyAnswerDetector.Detect(message.Content, answersPrompt: true);
+        return unconfirmed.IsExplicit ? PrivacyAnswer.Unclear : unconfirmed;
     }
 }
