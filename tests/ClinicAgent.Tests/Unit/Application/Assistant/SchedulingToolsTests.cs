@@ -295,6 +295,32 @@ public class SchedulingToolsTests
         Assert.Equal(otherAppointment.AppointmentId, Assert.Single(fromOtherClinic.Data!).AppointmentId);
     }
 
+    // O agente não passa pelo filtro de clínica do banco: a proteção tem que estar no código dele.
+    [Fact]
+    public async Task PatientOfAnotherClinic_ShouldNotBeListedNorBooked()
+    {
+        await using var ctx = await CreateAsync();
+        var otherClinic = new Clinic("Outra Clínica", "+5511111111111", "Rua B, 200");
+        var otherRecord = new Patient("Maria", "Silva", "hmac", "encrypted");
+        otherRecord.AssignToClinic(otherClinic.ClinicId);
+        otherRecord.SetEmail("maria@email.com");
+        otherRecord.MarkEmailAsVerified();
+        var authorization = new PatientContactAuthorization(otherRecord.PatientId, ctx.Contact.ContactId, null);
+        authorization.Accept();
+        ctx.Context.AddRange(otherClinic, otherRecord, authorization);
+        await ctx.Context.SaveChangesAsync();
+        var tools = CreateTools(ctx);
+
+        var patients = await tools.ListarPacientesAsync();
+        var booking = await tools.MarcarConsultaAsync(
+            otherRecord.PatientId, ctx.Professional.ProfessionalId, ctx.Service.ServiceId,
+            Tuesday.ToDateTime(new TimeOnly(9, 0)));
+
+        Assert.Equal(ctx.Patient.PatientId, Assert.Single(patients.Data!).PatientId);
+        Assert.False(booking.Success);
+        Assert.Equal(0, await ctx.Context.Appointments.CountAsync());
+    }
+
     [Fact]
     public async Task CancelarConsulta_FromSessionOfAnotherClinic_ShouldFailAndKeepAppointment()
     {

@@ -4,16 +4,21 @@ using ClinicAgent.API.DTOs.Patients;
 
 namespace ClinicAgent.Tests.Integration.Api;
 
-public class PatientRegistrationFlowTests : IClassFixture<ApiFactory>
+public class PatientRegistrationFlowTests : IClassFixture<ApiFactory>, IAsyncLifetime
 {
     private readonly ApiFactory _factory;
-    private readonly HttpClient _client;
+    private HttpClient _client = null!;
 
     public PatientRegistrationFlowTests(ApiFactory factory)
     {
         _factory = factory;
-        _client = factory.CreateClient();
     }
+
+    // Quem cadastra pacientes é a equipe da clínica.
+    public async Task InitializeAsync() =>
+        _client = (await _factory.AddUserAsync(await _factory.CreateClinicAsync())).Client;
+
+    public Task DisposeAsync() => Task.CompletedTask;
 
     [Fact]
     public async Task RegisterAndVerify_ShouldConfirmEmail()

@@ -66,6 +66,10 @@ public class BookAppointmentUseCase
         var professional = await _professionalRepository.GetByIdWithWorkingHoursAsync(command.ProfessionalId)
             ?? throw new KeyNotFoundException("Profissional não encontrado.");
 
+        // Paciente e profissional precisam ser da mesma clínica.
+        if (patient.ClinicId != professional.ClinicId)
+            throw new KeyNotFoundException("Profissional não encontrado.");
+
         if (!professional.IsActive)
             throw new InvalidOperationException("Profissional inativo.");
 

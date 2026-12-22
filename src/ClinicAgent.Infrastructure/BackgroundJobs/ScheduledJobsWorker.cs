@@ -1,4 +1,5 @@
 using ClinicAgent.Application.Assistant;
+using ClinicAgent.Application.UseCases.Auth;
 using ClinicAgent.Application.UseCases.Jobs;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -8,7 +9,7 @@ namespace ClinicAgent.Infrastructure.BackgroundJobs;
 
 // Roda as rotinas automáticas a cada intervalo (padrão: 1 minuto):
 // expira reservas, envia lembretes, sinaliza quem não respondeu, acerta o Google Agenda e apaga
-// históricos de conversa vencidos (Assistant:HistoryRetentionDays).
+// históricos de conversa vencidos (Assistant:HistoryRetentionDays) e sessões de login antigas.
 public sealed class ScheduledJobsWorker : BackgroundService
 {
     private readonly IServiceScopeFactory _scopeFactory;
@@ -68,6 +69,9 @@ public sealed class ScheduledJobsWorker : BackgroundService
             if (count > 0)
                 _logger.LogInformation("{Count} conversa(s) apagada(s) pela retenção.", count);
         });
+
+        await RunAsync("limpar sessões vencidas", cancellationToken, async sp =>
+            await sp.GetRequiredService<PurgeExpiredSessionsUseCase>().ExecuteAsync());
     }
 
     private async Task RunAsync(string name, CancellationToken cancellationToken, Func<IServiceProvider, Task> job)

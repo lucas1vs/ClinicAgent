@@ -34,7 +34,7 @@ public class AppDbContextModelTests
     }
 
     [Fact]
-    public void Patient_ShouldHaveUniqueCpfHmac()
+    public void Patient_ShouldHaveUniqueCpfHmacPerClinic()
     {
         using var context = CreateContext();
 
@@ -43,6 +43,26 @@ public class AppDbContextModelTests
             .Single(i => i.Properties.Any(p => p.Name == nameof(Patient.CpfHmac)));
 
         Assert.True(index.IsUnique);
+        Assert.Equal([nameof(Patient.ClinicId), nameof(Patient.CpfHmac)], index.Properties.Select(p => p.Name));
+    }
+
+    // Uma entidade nova ligada a uma clínica precisa entrar no filtro ou ser listada aqui, com motivo.
+    [Fact]
+    public void ClinicEntities_ShouldHaveClinicFilter()
+    {
+        using var context = CreateContext();
+        Type[] withoutFilter =
+        [
+            typeof(Contact), // só um telefone, compartilhado entre clínicas
+            typeof(ClinicMembership), typeof(UserSession), typeof(RefreshToken) // usados antes de haver clínica ativa
+        ];
+
+        var missing = context.Model.GetEntityTypes()
+            .Where(e => e.ClrType.Namespace == typeof(Clinic).Namespace)
+            .Where(e => e.GetDeclaredQueryFilters().Count == 0)
+            .Select(e => e.ClrType);
+
+        Assert.Equal(withoutFilter.OrderBy(t => t.Name), missing.OrderBy(t => t.Name));
     }
 
     [Fact]
@@ -76,7 +96,9 @@ public class AppDbContextModelTests
     {
         using var context = CreateContext();
 
-        foreach (var entityType in context.Model.GetEntityTypes())
+        // As tabelas do Identity têm chaves próprias (compostas ou numéricas).
+        foreach (var entityType in context.Model.GetEntityTypes()
+            .Where(e => e.ClrType.Namespace == typeof(Clinic).Namespace))
         {
             var key = entityType.FindPrimaryKey()!.Properties.Single();
 

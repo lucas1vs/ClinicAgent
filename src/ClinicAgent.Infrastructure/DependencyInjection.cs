@@ -1,7 +1,9 @@
 using ClinicAgent.Application.Abstractions.Persistence;
+using ClinicAgent.Application.Abstractions.Security;
 using ClinicAgent.Application.Abstractions.Services;
 using ClinicAgent.Application.Assistant;
 using ClinicAgent.Infrastructure.BackgroundJobs;
+using ClinicAgent.Infrastructure.Identity;
 using ClinicAgent.Infrastructure.Persistence.Context;
 using ClinicAgent.Infrastructure.Persistence.Repositories;
 using ClinicAgent.Infrastructure.Services.Ai;
@@ -9,6 +11,7 @@ using ClinicAgent.Infrastructure.Services.Calendar;
 using ClinicAgent.Infrastructure.Services.Email;
 using ClinicAgent.Infrastructure.Services.Notifications;
 using ClinicAgent.Infrastructure.Services.Security;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Configuration;
@@ -40,6 +43,10 @@ public static class DependencyInjection
         services.AddScoped<IGoogleCalendarConnectionRepository, GoogleCalendarConnectionRepository>();
         services.AddScoped<IConversationRepository, ConversationRepository>();
         services.AddScoped<IToolExecutionRepository, ConversationRepository>();
+        services.AddScoped<IClinicMembershipRepository, ClinicMembershipRepository>();
+        services.AddScoped<IUserSessionRepository, UserSessionRepository>();
+
+        AddIdentity(services);
 
         // Segurança: as chaves vêm de user-secrets ou variáveis de ambiente, nunca do repositório.
         // São lidas só quando um serviço é usado, para a API subir mesmo sem elas configuradas.
@@ -115,6 +122,35 @@ public static class DependencyInjection
         }
 
         return services;
+    }
+
+    // Usuários e senhas (Identity) e emissão de tokens. As JwtOptions são registradas pela API.
+    private static void AddIdentity(IServiceCollection services)
+    {
+        services
+            .AddIdentityCore<ApplicationUser>(options =>
+            {
+                options.User.RequireUniqueEmail = true;
+                // O nome de usuário é o e-mail; quem valida o formato é a regra de e-mail.
+                options.User.AllowedUserNameCharacters = string.Empty;
+
+                options.Password.RequiredLength = 10;
+                options.Password.RequireNonAlphanumeric = false;
+
+                options.Lockout.AllowedForNewUsers = true;
+                options.Lockout.MaxFailedAccessAttempts = 5;
+                options.Lockout.DefaultLockoutTimeSpan = TimeSpan.FromMinutes(15);
+            })
+            .AddErrorDescriber<PortugueseIdentityErrorDescriber>()
+            .AddEntityFrameworkStores<AppDbContext>();
+
+        services.AddScoped<IUserAccountService, UserAccountService>();
+        services.AddSingleton<IAccessTokenIssuer, JwtAccessTokenIssuer>();
+        services.AddSingleton<IRefreshTokenGenerator, RefreshTokenGenerator>();
+        services.AddSingleton(sp => new SessionOptions
+        {
+            Lifetime = TimeSpan.FromDays(sp.GetRequiredService<JwtOptions>().RefreshTokenDays)
+        });
     }
 
     // Registra o IChatClient: Ollama por baixo e invocação de ferramentas por cima.

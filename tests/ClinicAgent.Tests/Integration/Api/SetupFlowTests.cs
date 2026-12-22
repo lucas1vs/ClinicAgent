@@ -1,41 +1,40 @@
 using System.Net;
 using System.Net.Http.Json;
-using ClinicAgent.API.DTOs.Clinics;
 using ClinicAgent.API.DTOs.Professionals;
 using ClinicAgent.API.DTOs.Services;
 
 namespace ClinicAgent.Tests.Integration.Api;
 
-public class SetupFlowTests : IClassFixture<ApiFactory>
+public class SetupFlowTests : IClassFixture<ApiFactory>, IAsyncLifetime
 {
-    private readonly HttpClient _client;
+    private readonly ApiFactory _factory;
+    private StaffLogin _admin = null!;
+    private HttpClient _client = null!;
 
     public SetupFlowTests(ApiFactory factory)
     {
-        _client = factory.CreateClient();
+        _factory = factory;
     }
+
+    public async Task InitializeAsync()
+    {
+        _admin = await _factory.CreateClinicAsync();
+        _client = _admin.Client;
+    }
+
+    public Task DisposeAsync() => Task.CompletedTask;
 
     [Fact]
     public async Task ClinicSetup_ShouldExposeAvailability()
     {
-        var clinicResponse = await _client.PostAsJsonAsync("/api/clinics", new
-        {
-            name = "Clínica Bem Estar",
-            phoneNumber = "+5511000000001",
-            address = "Rua A, 100",
-            pixKey = "dona@clinica.com"
-        });
-        Assert.Equal(HttpStatusCode.Created, clinicResponse.StatusCode);
-        var clinic = (await clinicResponse.Content.ReadFromJsonAsync<ClinicResponse>())!;
-
-        var service = (await (await _client.PostAsJsonAsync($"/api/clinics/{clinic.ClinicId}/services", new
+        var service = (await (await _client.PostAsJsonAsync($"/api/clinics/{_admin.ClinicId}/services", new
         {
             name = "Limpeza de pele",
             durationMinutes = 60,
             price = 150m
         })).Content.ReadFromJsonAsync<ServiceResponse>())!;
 
-        var professional = (await (await _client.PostAsJsonAsync($"/api/clinics/{clinic.ClinicId}/professionals", new
+        var professional = (await (await _client.PostAsJsonAsync($"/api/clinics/{_admin.ClinicId}/professionals", new
         {
             firstName = "Ana",
             lastName = "Souza",
@@ -62,7 +61,7 @@ public class SetupFlowTests : IClassFixture<ApiFactory>
     [Fact]
     public async Task InvalidData_ShouldReturnBadRequest()
     {
-        var response = await _client.PostAsJsonAsync("/api/clinics", new
+        var response = await _client.PutAsJsonAsync($"/api/clinics/{_admin.ClinicId}", new
         {
             name = "",
             phoneNumber = "+5511000000002",
@@ -84,14 +83,7 @@ public class SetupFlowTests : IClassFixture<ApiFactory>
     [Fact]
     public async Task OverlappingWorkingHours_ShouldReturnConflict()
     {
-        var clinic = (await (await _client.PostAsJsonAsync("/api/clinics", new
-        {
-            name = "Clínica Dois",
-            phoneNumber = "+5511000000003",
-            address = "Rua B, 200"
-        })).Content.ReadFromJsonAsync<ClinicResponse>())!;
-
-        var professional = (await (await _client.PostAsJsonAsync($"/api/clinics/{clinic.ClinicId}/professionals", new
+        var professional = (await (await _client.PostAsJsonAsync($"/api/clinics/{_admin.ClinicId}/professionals", new
         {
             firstName = "Bia",
             lastName = "Lima",

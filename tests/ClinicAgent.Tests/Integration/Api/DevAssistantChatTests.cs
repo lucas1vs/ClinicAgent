@@ -168,7 +168,8 @@ public class DevAssistantChatTests
     {
         using var factory = new ChatFactory(aiEnabled: true);
         var client = factory.CreateClient();
-        await factory.SeedAsync();
+        var (clinic, _) = await factory.SeedAsync();
+        var admin = await factory.CreateClinicAsync(clinic.ClinicId);
         factory.Model
             .CallTool("EncaminharParaClinica", new() { ["motivo"] = "pedido fora das regras" })
             .Reply("Vou chamar a equipe.");
@@ -181,22 +182,23 @@ public class DevAssistantChatTests
         var silent = await client.PostAsJsonAsync("/api/dev/chat", new { message = "Alô?" });
         Assert.Equal(JsonValueKind.Null, (await silent.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("reply").ValueKind);
 
-        var list = await client.GetFromJsonAsync<JsonElement>("/api/dev/conversations/human");
+        var list = await admin.Client.GetFromJsonAsync<JsonElement>("/api/dev/conversations/human");
         var item = Assert.Single(list.EnumerateArray());
         Assert.Equal(DemoPhone, item.GetProperty("contactPhone").GetString());
         Assert.Equal("pedido fora das regras", item.GetProperty("reason").GetString());
         Assert.Equal(3, item.GetProperty("lastMessages").GetArrayLength());
 
         var conversationId = chatBody.GetProperty("conversationId").GetGuid();
-        var withoutName = await client.PostAsJsonAsync($"/api/dev/conversations/{conversationId}/return-to-assistant", new { returnedBy = "" });
-        Assert.Equal(HttpStatusCode.BadRequest, withoutName.StatusCode);
+        var anonymous = await client.PostAsync($"/api/dev/conversations/{conversationId}/return-to-assistant", null);
+        Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
 
-        var back = await client.PostAsJsonAsync($"/api/dev/conversations/{conversationId}/return-to-assistant", new { returnedBy = "Recepção" });
+        // Quem devolveu é o usuário logado; um nome enviado no corpo é ignorado.
+        var back = await admin.Client.PostAsJsonAsync($"/api/dev/conversations/{conversationId}/return-to-assistant", new { returnedBy = "Outra pessoa" });
 
         Assert.Equal(HttpStatusCode.NoContent, back.StatusCode);
         var conversation = await factory.QueryAsync(db => db.Conversations.SingleAsync());
         Assert.Equal(ConversationStatus.Assistant, conversation.Status);
-        Assert.Equal("Recepção", conversation.ReturnedBy);
+        Assert.StartsWith("Admin ", conversation.ReturnedBy);
         Assert.NotNull(conversation.ReturnedAt);
         Assert.Equal("pedido fora das regras", conversation.HandoffReason);
     }
@@ -220,16 +222,22 @@ public class DevAssistantChatTests
     {
         using var factory = new ChatFactory(aiEnabled: true);
         var client = factory.CreateClient();
-        await factory.SeedAsync();
+        var (clinic, _) = await factory.SeedAsync();
+        var admin = await factory.CreateClinicAsync(clinic.ClinicId);
+        var otherClinic = await factory.CreateClinicAsync();
         factory.Model.Reply("Olá!");
         var chat = await client.PostAsJsonAsync("/api/dev/chat", new { message = "Oi" });
         var conversationId = (await chat.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("conversationId").GetGuid();
 
-        var deleted = await client.DeleteAsync($"/api/dev/conversations/{conversationId}");
+        // Administrador de outra clínica não alcança a conversa.
+        Assert.Equal(HttpStatusCode.NotFound,
+            (await otherClinic.Client.DeleteAsync($"/api/dev/conversations/{conversationId}")).StatusCode);
+
+        var deleted = await admin.Client.DeleteAsync($"/api/dev/conversations/{conversationId}");
 
         Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
         Assert.Equal(0, await factory.QueryAsync(db => db.Conversations.CountAsync()));
         Assert.Equal(0, await factory.QueryAsync(db => db.ConversationMessages.CountAsync()));
-        Assert.Equal(HttpStatusCode.NotFound, (await client.DeleteAsync($"/api/dev/conversations/{conversationId}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await admin.Client.DeleteAsync($"/api/dev/conversations/{conversationId}")).StatusCode);
     }
 }
