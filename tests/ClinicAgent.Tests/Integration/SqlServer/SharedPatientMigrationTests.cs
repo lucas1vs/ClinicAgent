@@ -20,6 +20,8 @@ public sealed class SharedPatientMigrationTests : IDisposable
 
     private const string Cpf = "12345678909";
 
+    private static readonly DateTime PrivacyAcceptedAt = new(2026, 12, 10, 12, 0, 0);
+
     private readonly SqlServerApiFactory _factory = new();
     private readonly Contact _contact = new("+5511955554444");
     private readonly LegacyClinic _a = new("Clínica A", "+5511911110000");
@@ -65,8 +67,8 @@ public sealed class SharedPatientMigrationTests : IDisposable
         foreach (var (id, name, cpf) in new[] { (_mariaId, "Maria", Cpf), (_onlyInBId, "João", "52998224725") })
         {
             await db.Database.ExecuteSqlAsync($"""
-                INSERT INTO Patients (PatientId, FirstName, LastName, CpfHmac, CpfEncrypted, Email, EmailVerifiedAt, CreatedAt, IsActive)
-                VALUES ({id}, {name}, 'Silva', {_cpf.ComputeHmac(cpf)}, {_cpf.Encrypt(cpf)}, 'pessoa@email.com', {DateTime.UtcNow}, {DateTime.UtcNow}, 1)
+                INSERT INTO Patients (PatientId, FirstName, LastName, CpfHmac, CpfEncrypted, Email, EmailVerifiedAt, PrivacyAcceptedAt, CreatedAt, IsActive)
+                VALUES ({id}, {name}, 'Silva', {_cpf.ComputeHmac(cpf)}, {_cpf.Encrypt(cpf)}, 'pessoa@email.com', {DateTime.UtcNow}, {PrivacyAcceptedAt}, {DateTime.UtcNow}, 1)
                 """);
 
             var authorization = new PatientContactAuthorization(id, _contact.ContactId, null);
@@ -183,6 +185,13 @@ public sealed class SharedPatientMigrationTests : IDisposable
         Assert.Equal(4, await db.Appointments.CountAsync());
         Assert.False(await db.Appointments.AnyAsync(a => a.Patient.ClinicId != a.Professional.ClinicId));
 
+        // O aviso de privacidade cita uma clínica: o aceite fica no original e não passa para a cópia.
+        // O e-mail continua confirmado, porque a prova é sobre a pessoa e não sobre a clínica.
+        var copy = Assert.Single(patients, p => p.ClinicId == _a.Clinic.ClinicId);
+        Assert.Null(copy.PrivacyAcceptedAt);
+        Assert.True(copy.IsEmailVerified);
+        Assert.All(patients.Where(p => p != copy), p => Assert.Equal(PrivacyAcceptedAt, p.PrivacyAcceptedAt));
+
         // Voltar uma migration não desfaz dados; aplicar de novo não duplica nada.
         await _factory.Database.MigrateAsync(PatientsAssigned);
         await _factory.Database.MigrateAsync();
@@ -200,12 +209,15 @@ public sealed class SharedPatientMigrationTests : IDisposable
         await using var db = _factory.Database.CreateContext();
         var again = new Patient("Maria", "Silva", _cpf.ComputeHmac(Cpf), _cpf.Encrypt(Cpf));
         again.AssignToClinic(_a.Clinic.ClinicId);
+        again.AcceptPrivacyNotice(PrivacyAcceptedAt.AddDays(5));
         db.Add(again);
         await db.SaveChangesAsync();
 
         await _factory.Database.MigrateAsync();
 
         Assert.Equal(3, await db.Patients.CountAsync());
+        Assert.Equal(PrivacyAcceptedAt.AddDays(5), await db.Patients.Where(p => p.PatientId == again.PatientId)
+            .Select(p => p.PrivacyAcceptedAt).SingleAsync()); // o aceite dado a A continua
         Assert.Equal([again.PatientId], await db.Appointments
             .Where(a => a.Professional.ClinicId == _a.Clinic.ClinicId).Select(a => a.PatientId).Distinct().ToListAsync());
         Assert.Equal((2, 1, true, true), await SeenByClinicAAsync());

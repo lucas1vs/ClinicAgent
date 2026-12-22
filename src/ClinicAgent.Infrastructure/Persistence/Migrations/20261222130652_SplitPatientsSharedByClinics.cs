@@ -36,10 +36,12 @@ namespace ClinicAgent.Infrastructure.Persistence.Migrations
 
                 UPDATE #Split SET NewPatientId = NEWID(), IsCopy = 1 WHERE NewPatientId IS NULL;
 
+                -- PrivacyAcceptedAt fica vazio: o aviso cita a clínica (regras de negócio, seção 12), então o
+                -- aceite não vale para outra. EmailVerifiedAt é copiado: prova só que o e-mail é da pessoa.
                 INSERT INTO Patients (PatientId, ClinicId, FirstName, LastName, CpfHmac, CpfEncrypted, Email,
                                       EmailVerifiedAt, BirthDate, PrivacyAcceptedAt, CreatedAt, IsActive)
                 SELECT s.NewPatientId, s.ClinicId, p.FirstName, p.LastName, p.CpfHmac, p.CpfEncrypted, p.Email,
-                       p.EmailVerifiedAt, p.BirthDate, p.PrivacyAcceptedAt, p.CreatedAt, p.IsActive
+                       p.EmailVerifiedAt, p.BirthDate, NULL, p.CreatedAt, p.IsActive
                 FROM #Split s
                 INNER JOIN Patients p ON p.PatientId = s.OldPatientId
                 WHERE s.IsCopy = 1;

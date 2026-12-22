@@ -103,6 +103,7 @@ Também passa para a clínica, sem depender da IA, quando o paciente pede a excl
 - Dados de saúde são sensíveis. Na primeira conversa, antes de pedir o CPF, a IA envia o aviso abaixo e só continua se o paciente aceitar. O aceite fica registrado com data e hora.
 
   > Para agendar, vou precisar do seu nome, CPF e e-mail. Esses dados são usados só para identificar você e organizar seus atendimentos na {nome da clínica}, e ficam guardados com segurança. Você pode pedir a qualquer momento para ver, corrigir ou apagar seus dados. Podemos continuar?
+- **O aceite vale para uma clínica só**, a que o aviso cita. A mesma pessoa em outra clínica precisa aceitar o aviso dela.
 - O CPF não aparece em logs nem nas mensagens enviadas à IA.
 - Pedido de exclusão de dados: a IA registra e passa para a clínica, que conclui manualmente.
 - **Etapa atual do assistente:** ele não pede CPF, nome nem e-mail (não há cadastro pelo canal), então o aviso acima ainda não é enviado; ele entra junto com o cadastro pelo canal. Como o paciente pode mandar dados por conta própria, CPF, e-mail e telefone são removidos das mensagens antes de gravar e antes de enviar à IA. O histórico de conversas (inclusive as que estão com a clínica) é apagado depois de 180 dias sem mensagens (configurável) ou a pedido, sempre por inteiro.

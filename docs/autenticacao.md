@@ -140,6 +140,8 @@ A migration `AddIdentityAndClinicIsolation` só acrescenta tabelas e a coluna `P
 
 **Paciente com consultas em mais de uma clínica:** a migration `SplitPatientsSharedByClinics` cria um cadastro dele em cada uma das outras clínicas, com os mesmos dados e telefones autorizados, e liga as consultas de cada clínica ao cadastro dela. O original fica na clínica da consulta mais recente. Se a clínica já o tiver cadastrado de novo com o mesmo CPF, esse cadastro é usado. A partir daí os cadastros são independentes: mudar um não muda o outro.
 
+**O aceite de privacidade não é copiado.** O aviso cita a clínica pelo nome ([regras de negócio, seção 12](regras-de-negocio.md)), então vale só para ela: o cadastro novo nasce com `PrivacyAcceptedAt` vazio. A confirmação do e-mail é copiada, porque prova apenas que o endereço é da pessoa. No cadastro original o aceite é mantido, mas o banco antigo não registrava em qual clínica ele foi dado. Ainda não há rota para registrar o aceite de um cadastro que já existe, e a marcação não o exige. Para achar os pendentes: `SELECT PatientId, ClinicId FROM Patients WHERE PrivacyAcceptedAt IS NULL`.
+
 Num banco com várias clínicas pode sobrar um caso:
 
 - **Paciente sem nenhum vínculo** fica sem clínica e não aparece para ninguém. Basta cadastrá-lo de novo na clínica certa, ou preencher `Patients.ClinicId` à mão. Para achá-los: `SELECT PatientId, FirstName FROM Patients WHERE ClinicId IS NULL`.
