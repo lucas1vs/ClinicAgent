@@ -58,27 +58,32 @@ public sealed class PrivacyReplyComposer
         if (asksForNotice)
             return true;
 
-        var previous = await _conversationRepository.GetLastAssistantMessageBeforeAsync(message.ConversationId, message.Sequence);
-        var answersNotice = previous is not null && PrivacyTexts.AsksForAnswer(previous.Content);
+        var context = await ReadPromptContextAsync(message);
 
         // Sem o aviso nem a explicação antes, não há a que responder: a resposta do assistente vai explicar.
-        if (!answersNotice && !IdentityExplained(conversation, situation.Notice!))
+        if (context == PrivacyPromptContext.None && !IdentityExplained(conversation, situation.Notice!))
             return false;
 
-        // Quem cita o aviso ("não aceito o aviso") responde em qualquer ponto depois da explicação. Um "não aceito"
-        // sozinho só conta logo depois do aviso ou dela; em outro ponto pode ser sobre um horário.
-        var answersPrompt = answersNotice || (previous is not null && PrivacyTexts.OnlyExplainsIdentity(previous.Content));
+        // Quem cita o aviso ("não aceito o aviso") responde em qualquer ponto depois disso. Um "não aceito" sozinho só
+        // conta se a mensagem anterior tratou só do aviso. Na dúvida não encaminha: ComposeAsync pede para esclarecer.
+        return PrivacyAnswerDetector.Detect(
+            message.Content, answersPrompt: context == PrivacyPromptContext.OnlyPrivacy).IsExplicit;
+    }
 
-        return PrivacyAnswerDetector.Detect(message.Content, answersPrompt).IsExplicit;
+    private async Task<PrivacyPromptContext> ReadPromptContextAsync(ConversationMessage message)
+    {
+        var previous = await _conversationRepository.GetLastAssistantMessageBeforeAsync(message.ConversationId, message.Sequence);
+        return PrivacyTexts.ReadPromptContext(previous?.Content);
     }
 
     // Uma explicação por versão do aviso.
     private static bool IdentityExplained(Conversation conversation, PrivacyNotice notice) =>
         conversation.IdentityUnclearNotifiedAt >= notice.PublishedAt;
 
+    // operationCompleted: alguma operação foi concluída nesta mensagem (uma consulta marcada, por exemplo).
     public async Task<PrivacyReply> ComposeAsync(
         AssistantSession session, Clinic clinic, Conversation conversation, ConversationMessage message,
-        string modelText, bool noticeRequested)
+        string modelText, bool noticeRequested, bool operationCompleted)
     {
         var situation = await _consent.GetSituationAsync(session.ClinicId, session.ContactId);
 
@@ -100,6 +105,12 @@ public sealed class PrivacyReplyComposer
                     conversation.MarkIdentityUnclearNotified(_timeProvider.GetUtcNow().UtcDateTime);
                     return Task.CompletedTask;
                 });
+
+            // Um "aceito" que podia ser sobre o aviso ou sobre a consulta, e que não marcou nada.
+            if (!operationCompleted &&
+                PrivacyAnswerDetector.Detect(message.Content, answersPrompt: true).IsExplicit &&
+                await ReadPromptContextAsync(message) == PrivacyPromptContext.Mixed)
+                return new PrivacyReply(text, PrivacyTexts.IdentityClarifyReply, null);
         }
 
         if (situation.Notice is null || situation.Declarant is null)

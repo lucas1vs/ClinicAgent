@@ -303,7 +303,8 @@ public sealed class HandleChatMessageUseCase
         else
         {
             var privacy = await _privacyReplies.ComposeAsync(
-                session, clinic, conversation, turn, response?.Text?.Trim() ?? "", privacyTools.NoticeRequested);
+                session, clinic, conversation, turn, response?.Text?.Trim() ?? "", privacyTools.NoticeRequested,
+                operationCompleted: executions.Any(e => e.Status == ToolExecutionStatus.Succeeded));
             official = privacy.Official;
             onReplyCreated = privacy.OnReplyCreated;
 

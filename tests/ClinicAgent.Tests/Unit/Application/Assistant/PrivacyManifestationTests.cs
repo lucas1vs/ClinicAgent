@@ -614,7 +614,66 @@ public class PrivacyManifestationTests
         await AssertNothingRecordedAsync(ctx, patients);
     }
 
-    // "Aceito" sozinho responde ao horário oferecido, não ao aviso, mesmo que a explicação venha na mesma mensagem.
+    public static TheoryData<string, string> OffersAndAnswers()
+    {
+        var data = new TheoryData<string, string>();
+
+        foreach (var offer in new[]
+                 {
+                     "Tenho terça às 9h. Pode ser?",
+                     "Temos disponibilidade na terça-feira. Gostaria de reservar?",
+                     "Podemos agendar sua consulta para amanhã?",
+                     "Essa opção de horário funciona para você?",
+                     "Olá! Posso deixar a manhã de terça separada, é só dizer que aceita."
+                 })
+        {
+            foreach (var answer in new[] { "Aceito", "Não aceito", "Esse horário funciona para mim" })
+                data.Add(offer, answer);
+        }
+
+        return data;
+    }
+
+    // A oferta veio numa mensagem própria: a resposta é sobre ela, e o aviso nem aparece.
+    [Theory]
+    [MemberData(nameof(OffersAndAnswers))]
+    public async Task UnclearIdentity_AnswerToAnOffer_ShouldFollowTheNormalFlow(string offer, string answer)
+    {
+        await using var ctx = await CreateAsync();
+        await AddPatientAsync(ctx, "João", ownPhone: true);
+        var patients = await PatientsAsync(ctx);
+        ctx.Model.Reply("Olá!").Reply(offer).Reply("Certo.");
+        await ctx.SendAsync("Oi");
+        await ctx.SendAsync("Quero marcar uma limpeza");
+
+        var result = await ctx.SendAsync(answer);
+
+        Assert.Equal(("Certo.", ConversationStatus.Assistant), (result.Reply, result.Status));
+        await AssertNothingRecordedAsync(ctx, patients);
+    }
+
+    // A oferta e a explicação vieram juntas: na dúvida não encaminha, e diz como responder ao aviso.
+    [Theory]
+    [MemberData(nameof(OffersAndAnswers))]
+    public async Task UnclearIdentity_AnswerToOfferAndExplanationTogether_ShouldAskInsteadOfGuessing(string offer, string answer)
+    {
+        await using var ctx = await CreateAsync();
+        await AddPatientAsync(ctx, "João", ownPhone: true);
+        var patients = await PatientsAsync(ctx);
+        ctx.Model.Reply(offer).Reply("Certo.");
+        var first = await ctx.SendAsync("Quero marcar uma limpeza");
+        Assert.Equal($"{offer}\n\n{PrivacyTexts.IdentityUnclearReply}", first.Reply);
+
+        var result = await ctx.SendAsync(answer);
+
+        var expected = answer.EndsWith("ceito") ? $"Certo.\n\n{PrivacyTexts.IdentityClarifyReply}" : "Certo.";
+        Assert.Equal((expected, ConversationStatus.Assistant), (result.Reply, result.Status));
+
+        // Esclarecendo, vai para a equipe.
+        Assert.Equal(PrivacyTexts.IdentityHandoffReply, (await ctx.SendAsync("Não aceito o aviso")).Reply);
+        await AssertNothingRecordedAsync(ctx, patients);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -630,7 +689,7 @@ public class PrivacyManifestationTests
             await ctx.SendAsync("Oi");
         }
 
-        ctx.Model.Reply("Tenho terça às 9h. Pode ser?")
+        ctx.Model.Reply("Temos disponibilidade na terça-feira. Gostaria de reservar?")
             .CallTool("MarcarConsulta", ctx.BookArguments()).Reply("Reservei terça às 9h. Confirma?");
         await ctx.SendAsync("Quero marcar uma limpeza");
         var result = await ctx.SendAsync("Aceito");
@@ -638,6 +697,25 @@ public class PrivacyManifestationTests
         Assert.Equal(("Reservei terça às 9h. Confirma?", ConversationStatus.Assistant), (result.Reply, result.Status));
         Assert.Single(await ctx.AppointmentsAsync());
         await AssertNothingRecordedAsync(ctx, patients);
+    }
+
+    // O aviso foi mostrado junto com uma oferta, e só depois outro adulto apareceu no mesmo telefone.
+    [Theory]
+    [InlineData("Li e aceito", true)]
+    [InlineData("Aceito", false)]
+    public async Task IdentityBecomingUnclear_AfterOfferAndNoticeTogether_ShouldOnlyHandOffAClearAnswer(string answer, bool handsOff)
+    {
+        await using var ctx = await CreateAsync();
+        ctx.Model.Reply("Podemos agendar sua consulta para amanhã?").Reply("Certo.");
+        Assert.Contains(NoticeText, (await ctx.SendAsync("Quero marcar")).Reply);
+        await AddPatientAsync(ctx, "João", ownPhone: true);
+
+        var result = await ctx.SendAsync(answer);
+
+        Assert.Equal(handsOff, result.HandedOffNow);
+        Assert.Equal(PrivacyRequestStatus.Awaiting, Assert.Single(await RequestsAsync(ctx)).Status);
+        Assert.Empty(await AcceptancesAsync(ctx));
+        Assert.Empty(await RefusalsAsync(ctx));
     }
 
     // Antes da explicação não há a que responder: a primeira mensagem nunca encaminha só pela identidade.
