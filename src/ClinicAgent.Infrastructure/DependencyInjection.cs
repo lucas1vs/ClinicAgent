@@ -30,6 +30,9 @@ public static class DependencyInjection
             options.UseSqlServer(
                 configuration.GetConnectionString("DefaultConnection")));
 
+        // Quem decide a clínica visível (IClinicScope) é a API. Sem esse registro nada acessa o banco.
+        services.AddScoped<SystemDataAccess>();
+
         // Repositories
         services.AddScoped<IClinicRepository, ClinicRepository>();
         services.AddScoped<IProfessionalRepository, ProfessionalRepository>();

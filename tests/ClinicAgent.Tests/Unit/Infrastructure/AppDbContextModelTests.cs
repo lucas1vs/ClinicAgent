@@ -13,7 +13,7 @@ public class AppDbContextModelTests
             .UseSqlServer("Server=localhost;Database=ClinicAgentModelTests;Trusted_Connection=True;TrustServerCertificate=True")
             .Options;
 
-        return new AppDbContext(options);
+        return new AppDbContext(options, TestClinicScope.AllClinics);
     }
 
     [Fact]

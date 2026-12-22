@@ -1,4 +1,5 @@
 using ClinicAgent.Application.UseCases.ClinicUsers;
+using ClinicAgent.Infrastructure.Persistence.Context;
 
 namespace ClinicAgent.API.Infrastructure;
 
@@ -12,7 +13,7 @@ public static class AdminBootstrapper
         if (options is null || !options.IsConfigured)
             return;
 
-        using var scope = services.CreateScope();
+        using var scope = services.CreateSystemScope();
         var result = await scope.ServiceProvider.GetRequiredService<BootstrapAdminUseCase>().ExecuteAsync(options);
 
         if (result.AdminCreated)

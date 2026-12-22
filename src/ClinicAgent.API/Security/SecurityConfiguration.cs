@@ -26,9 +26,9 @@ public static class SecurityConfiguration
             configuration, environment, provider.GetRequiredService<ILogger<JwtOptions>>()));
 
         services.AddHttpContextAccessor();
-        services.AddSingleton<HttpClinicContext>();
-        services.AddSingleton<ICurrentUser>(sp => sp.GetRequiredService<HttpClinicContext>());
-        services.AddSingleton<IClinicScope>(sp => sp.GetRequiredService<HttpClinicContext>());
+        services.AddScoped<HttpClinicContext>();
+        services.AddScoped<ICurrentUser>(sp => sp.GetRequiredService<HttpClinicContext>());
+        services.AddScoped<IClinicScope>(sp => sp.GetRequiredService<HttpClinicContext>());
 
         services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer();
         services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)

@@ -12,7 +12,7 @@ public sealed class SqliteTestDatabase : IAsyncDisposable
 
     // Outro DbContext no mesmo banco, como uma segunda requisição.
     public AppDbContext CreateContext() =>
-        new(new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options);
+        new(new DbContextOptionsBuilder<AppDbContext>().UseSqlite(_connection).Options, TestClinicScope.AllClinics);
 
     private SqliteTestDatabase(
         SqliteConnection connection,
@@ -32,7 +32,7 @@ public sealed class SqliteTestDatabase : IAsyncDisposable
             .UseSqlite(connection)
             .Options;
 
-        var context = new AppDbContext(options);
+        var context = new AppDbContext(options, TestClinicScope.AllClinics);
 
         await context.Database.EnsureCreatedAsync();
 

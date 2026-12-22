@@ -7,6 +7,14 @@ using ClinicAgent.Infrastructure.Persistence.Context;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// Em todo ambiente, não só em Development: um registro de serviço que falta (ex.: o da clínica ativa)
+// impede a API de subir, em vez de aparecer no meio de uma requisição.
+builder.Host.UseDefaultServiceProvider(options =>
+{
+    options.ValidateOnBuild = true;
+    options.ValidateScopes = true;
+});
+
 builder.Services.AddControllers(options => options.Filters.Add<ClinicRouteFilter>());
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerWithBearer();

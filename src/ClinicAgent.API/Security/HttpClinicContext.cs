@@ -1,6 +1,7 @@
 using ClinicAgent.Application.Abstractions.Security;
 using ClinicAgent.Domain.Enums;
 using ClinicAgent.Infrastructure.Identity;
+using ClinicAgent.Infrastructure.Persistence.Context;
 
 namespace ClinicAgent.API.Security;
 
@@ -13,10 +14,12 @@ public sealed class SystemDataScopeAttribute : Attribute;
 public sealed class HttpClinicContext : ICurrentUser, IClinicScope
 {
     private readonly IHttpContextAccessor _accessor;
+    private readonly SystemDataAccess _systemAccess;
 
-    public HttpClinicContext(IHttpContextAccessor accessor)
+    public HttpClinicContext(IHttpContextAccessor accessor, SystemDataAccess systemAccess)
     {
         _accessor = accessor;
+        _systemAccess = systemAccess;
     }
 
     public Guid UserId => RequireGuid(ClinicClaims.UserId);
@@ -30,14 +33,25 @@ public sealed class HttpClinicContext : ICurrentUser, IClinicScope
 
     Guid ICurrentUser.ClinicId => RequireGuid(ClinicClaims.ClinicId);
 
-    // Sem requisição HTTP é o próprio sistema (rotinas automáticas, inicialização). Numa requisição, tudo é
-    // restrito, inclusive em rota anônima, a menos que a rota esteja marcada.
-    public bool IsRestricted =>
-        _accessor.HttpContext is { } http &&
-        http.GetEndpoint()?.Metadata.GetMetadata<SystemDataScopeAttribute>() is null;
+    // Numa requisição só a marca da rota dá acesso a todas as clínicas; o acesso do sistema é ignorado.
+    // Fora de uma requisição, só um escopo criado com CreateSystemScope.
+    public bool SeesAllClinics => _accessor.HttpContext is { } http
+        ? http.GetEndpoint()?.Metadata.GetMetadata<SystemDataScopeAttribute>() is not null
+        : _systemAccess.IsGranted;
 
-    // Sem login não há clínica visível (Guid.Empty não casa com nenhuma).
-    Guid IClinicScope.ClinicId => Guid.TryParse(Find(ClinicClaims.ClinicId), out var id) ? id : Guid.Empty;
+    // Requisição sem login não tem clínica visível (Guid.Empty não casa com nenhuma). Sem requisição e sem
+    // acesso do sistema é erro de programação: falha em vez de adivinhar o alcance.
+    Guid IClinicScope.ClinicId
+    {
+        get
+        {
+            if (_accessor.HttpContext is null && !_systemAccess.IsGranted)
+                throw new InvalidOperationException(
+                    "Consulta sem clínica ativa. Código do sistema deve usar um escopo criado com CreateSystemScope().");
+
+            return Guid.TryParse(Find(ClinicClaims.ClinicId), out var id) ? id : Guid.Empty;
+        }
+    }
 
     private string? Find(string claim) =>
         _accessor.HttpContext?.User is { Identity.IsAuthenticated: true } user ? user.FindFirst(claim)?.Value : null;

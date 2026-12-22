@@ -10,12 +10,14 @@ namespace ClinicAgent.Infrastructure.Persistence.Context;
 // depende da clínica (ClinicMembership).
 public class AppDbContext : IdentityUserContext<ApplicationUser, Guid>
 {
-    private readonly IClinicScope? _clinicScope;
+    private readonly IClinicScope _clinicScope;
 
-    // Sem IClinicScope (testes de unidade, ferramentas do EF) as consultas não são filtradas.
-    public AppDbContext(DbContextOptions<AppDbContext> options, IClinicScope? clinicScope = null)
+    // O IClinicScope é obrigatório: se faltar na injeção, o contexto não é criado. Não existe um padrão
+    // "enxerga tudo".
+    public AppDbContext(DbContextOptions<AppDbContext> options, IClinicScope clinicScope)
         : base(options)
     {
+        ArgumentNullException.ThrowIfNull(clinicScope);
         _clinicScope = clinicScope;
     }
 
@@ -38,8 +40,8 @@ public class AppDbContext : IdentityUserContext<ApplicationUser, Guid>
     public DbSet<RefreshToken> RefreshTokens { get; set; }
 
     // Lidos a cada consulta (o EF os trata como parâmetros), não na criação do contexto.
-    private bool SeesAllClinics => _clinicScope is null || !_clinicScope.IsRestricted;
-    private Guid VisibleClinicId => _clinicScope?.ClinicId ?? Guid.Empty;
+    private bool SeesAllClinics => _clinicScope.SeesAllClinics;
+    private Guid VisibleClinicId => _clinicScope.ClinicId;
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

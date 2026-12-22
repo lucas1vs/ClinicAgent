@@ -22,10 +22,11 @@ public interface ICurrentUser
 // Alcance das consultas ao banco. O AppDbContext aplica isto em todas as entidades ligadas a uma clínica.
 public interface IClinicScope
 {
-    // Falso só para código do próprio sistema: rotinas automáticas, inicialização e as rotas marcadas
-    // explicitamente (retorno do Google e chat de demonstração).
-    bool IsRestricted { get; }
+    // Verdadeiro só quando o acesso do sistema foi pedido explicitamente: rotinas automáticas,
+    // inicialização e as rotas marcadas (retorno do Google e chat de demonstração).
+    bool SeesAllClinics { get; }
 
-    // Clínica visível quando restrito. Guid.Empty (ninguém autenticado) não enxerga nada.
+    // Clínica visível nos outros casos. Guid.Empty (requisição sem login) não enxerga nada.
+    // Lança InvalidOperationException se não houver requisição nem acesso do sistema.
     Guid ClinicId { get; }
 }

@@ -52,15 +52,21 @@ public class ApiFactory : WebApplicationFactory<Program>
             services.RemoveAll<DbContextOptions>();
             services.RemoveAll<IDbContextOptionsConfiguration<AppDbContext>>();
 
-            _connection.Open();
-
-            services.AddDbContext<AppDbContext>(options => options.UseSqlite(_connection));
+            services.AddDbContext<AppDbContext>(ConfigureDatabase);
 
             using var provider = services.BuildServiceProvider();
             using var scope = provider.CreateScope();
-            scope.ServiceProvider.GetRequiredService<AppDbContext>().Database.EnsureCreated();
+            CreateDatabase(scope.ServiceProvider.GetRequiredService<AppDbContext>());
         });
     }
+
+    protected virtual void ConfigureDatabase(DbContextOptionsBuilder options)
+    {
+        _connection.Open();
+        options.UseSqlite(_connection);
+    }
+
+    protected virtual void CreateDatabase(AppDbContext context) => context.Database.EnsureCreated();
 
     // Clínica nova com o primeiro administrador, pelo mesmo caminho da produção (Bootstrap), e login real.
     // clinicId: cria o administrador de uma clínica que já existe.
@@ -69,7 +75,7 @@ public class ApiFactory : WebApplicationFactory<Program>
         var n = Interlocked.Increment(ref _sequence);
         var email = $"admin{n}@clinica.com";
 
-        using var scope = Services.CreateScope();
+        using var scope = Services.CreateSystemScope();
         var result = await scope.ServiceProvider.GetRequiredService<BootstrapAdminUseCase>().ExecuteAsync(new BootstrapOptions
         {
             AdminEmail = email,

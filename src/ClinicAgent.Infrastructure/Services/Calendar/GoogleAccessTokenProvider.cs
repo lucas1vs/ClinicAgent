@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using ClinicAgent.Application.Abstractions.Persistence;
 using ClinicAgent.Application.Abstractions.Services;
+using ClinicAgent.Infrastructure.Persistence.Context;
 using Google.Apis.Auth.OAuth2;
 using Google.Apis.Auth.OAuth2.Flows;
 using Google.Apis.Auth.OAuth2.Responses;
@@ -70,7 +71,8 @@ public sealed class GoogleAccessTokenProvider : IGoogleAccessTokenProvider
 
     private async Task<string?> LoadRefreshTokenAsync(Guid professionalId)
     {
-        using var scope = _scopeFactory.CreateScope();
+        // Também roda nas rotinas automáticas, que não têm usuário. Numa requisição vale a clínica do token.
+        using var scope = _scopeFactory.CreateSystemScope();
 
         var connection = await scope.ServiceProvider
             .GetRequiredService<IGoogleCalendarConnectionRepository>()

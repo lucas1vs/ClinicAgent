@@ -4,6 +4,7 @@ using ClinicAgent.API.DTOs.GoogleCalendar;
 using ClinicAgent.API.DTOs.Professionals;
 using ClinicAgent.Application.Abstractions.Persistence;
 using ClinicAgent.Application.Abstractions.Services;
+using ClinicAgent.Infrastructure.Persistence.Context;
 using ClinicAgent.Infrastructure.Services.Calendar;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
@@ -132,7 +133,7 @@ public class GoogleCalendarConnectionTests : IClassFixture<GoogleCalendarApiFact
         Assert.Equal("dona@clinica.com", status.GoogleAccountEmail);
         Assert.Equal("primary", status.GoogleCalendarId);
 
-        using (var scope = _factory.Services.CreateScope())
+        using (var scope = _factory.Services.CreateSystemScope())
         {
             var connection = await scope.ServiceProvider
                 .GetRequiredService<IGoogleCalendarConnectionRepository>()

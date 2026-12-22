@@ -131,7 +131,7 @@ public class ClinicUsersTests : IClassFixture<ApiFactory>
 
     private async Task SetUserActiveAsync(Guid userId, bool active)
     {
-        using var scope = _factory.Services.CreateScope();
+        using var scope = _factory.Services.CreateSystemScope();
         await scope.ServiceProvider.GetRequiredService<AppDbContext>().Users.Where(u => u.Id == userId)
             .ExecuteUpdateAsync(u => u.SetProperty(x => x.IsActive, active));
     }
@@ -202,7 +202,7 @@ public class ClinicUsersTests : IClassFixture<ApiFactory>
     {
         var admin = await _factory.CreateClinicAsync();
 
-        using var scope = _factory.Services.CreateScope();
+        using var scope = _factory.Services.CreateSystemScope();
         var result = await scope.ServiceProvider.GetRequiredService<BootstrapAdminUseCase>().ExecuteAsync(new BootstrapOptions
         {
             AdminEmail = "invasor@clinica.com",

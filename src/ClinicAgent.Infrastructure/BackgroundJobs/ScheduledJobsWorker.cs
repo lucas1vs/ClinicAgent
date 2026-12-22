@@ -1,6 +1,7 @@
 using ClinicAgent.Application.Assistant;
 using ClinicAgent.Application.UseCases.Auth;
 using ClinicAgent.Application.UseCases.Jobs;
+using ClinicAgent.Infrastructure.Persistence.Context;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -81,7 +82,7 @@ public sealed class ScheduledJobsWorker : BackgroundService
 
         try
         {
-            using var scope = _scopeFactory.CreateScope();
+            using var scope = _scopeFactory.CreateSystemScope();
             await job(scope.ServiceProvider);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)

@@ -111,7 +111,7 @@ public class ClinicIsolationTests : IClassFixture<GoogleCalendarApiFactory>, IAs
 
     private async Task<T> QueryAsync<T>(Func<AppDbContext, Task<T>> query)
     {
-        using var scope = _factory.Services.CreateScope();
+        using var scope = _factory.Services.CreateSystemScope();
         return await query(scope.ServiceProvider.GetRequiredService<AppDbContext>());
     }
 

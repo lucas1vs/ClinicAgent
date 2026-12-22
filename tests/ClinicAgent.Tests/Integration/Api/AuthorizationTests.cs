@@ -238,7 +238,7 @@ public class AuthorizationTests : IClassFixture<DevelopmentApiFactory>
         configured.CreateClient();
         Assert.Equal(1, await CountUsersAsync(configured));
 
-        using var scope = configured.Services.CreateScope();
+        using var scope = configured.Services.CreateSystemScope();
         var clinic = await scope.ServiceProvider.GetRequiredService<AppDbContext>().Clinics.SingleAsync();
         var login = await configured.LoginAsync("dona@clinica.com", clinic.ClinicId);
         Assert.Equal("ClinicAdmin", login.Tokens.Role);
@@ -246,7 +246,7 @@ public class AuthorizationTests : IClassFixture<DevelopmentApiFactory>
 
     private static async Task<int> CountUsersAsync(ApiFactory factory)
     {
-        using var scope = factory.Services.CreateScope();
+        using var scope = factory.Services.CreateSystemScope();
         return await scope.ServiceProvider.GetRequiredService<AppDbContext>().Users.CountAsync();
     }
 }

@@ -46,7 +46,7 @@ public class DevAssistantChatTests
         // Cadastra a clínica e o contato de demonstração e aponta Assistant:ClinicId para a clínica.
         public async Task<(Clinic Clinic, Contact Contact)> SeedAsync()
         {
-            using var scope = Services.CreateScope();
+            using var scope = Services.CreateSystemScope();
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
             var clinic = new Clinic("Clínica Demo", "+5561000000000", "Rua Demo, 1");
             var contact = new Contact(DemoPhone);
@@ -59,7 +59,7 @@ public class DevAssistantChatTests
 
         public async Task<T> QueryAsync<T>(Func<AppDbContext, Task<T>> query)
         {
-            using var scope = Services.CreateScope();
+            using var scope = Services.CreateSystemScope();
             return await query(scope.ServiceProvider.GetRequiredService<AppDbContext>());
         }
     }

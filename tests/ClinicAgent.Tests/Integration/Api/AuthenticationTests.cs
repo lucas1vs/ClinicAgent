@@ -36,7 +36,7 @@ public class AuthenticationTests : IClassFixture<ApiFactory>
 
     private async Task WithDbAsync(Func<AppDbContext, Task> action)
     {
-        using var scope = _factory.Services.CreateScope();
+        using var scope = _factory.Services.CreateSystemScope();
         await action(scope.ServiceProvider.GetRequiredService<AppDbContext>());
     }
 
