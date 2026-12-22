@@ -82,6 +82,7 @@ public sealed class SchedulingTestContext : IAsyncDisposable
         Patient.AssignToClinic(Clinic.ClinicId);
         Patient.SetEmail("maria@email.com");
         Patient.MarkEmailAsVerified();
+        Patient.AcceptPrivacyNotice(Time.GetUtcNow().UtcDateTime);
 
         Contact = new Contact("+5511999999999");
 

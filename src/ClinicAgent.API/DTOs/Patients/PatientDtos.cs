@@ -27,14 +27,18 @@ public sealed record RegisterDependentRequest(
     string Cpf,
     DateOnly BirthDate);
 
-// O CPF nunca sai na resposta.
+// Accepted confirma que o paciente (ou o responsável) aceitou o aviso desta clínica.
+public sealed record AcceptPrivacyNoticeRequest(bool Accepted);
+
+// O CPF nunca sai na resposta. PrivacyAcceptedAt vazio significa aceite pendente.
 public sealed record PatientResponse(
     Guid PatientId,
     string FirstName,
     string LastName,
     string? Email,
     bool IsEmailVerified,
-    DateOnly? BirthDate)
+    DateOnly? BirthDate,
+    DateTime? PrivacyAcceptedAt)
 {
     public static PatientResponse From(Patient patient) => new(
         patient.PatientId,
@@ -42,5 +46,6 @@ public sealed record PatientResponse(
         patient.LastName,
         patient.Email,
         patient.IsEmailVerified,
-        patient.BirthDate);
+        patient.BirthDate,
+        patient.PrivacyAcceptedAt);
 }

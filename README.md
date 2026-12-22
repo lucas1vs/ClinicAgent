@@ -27,7 +27,7 @@ Essa separação é proposital: a IA entende a linguagem, e as regras ficam em c
 | Rotinas automáticas: expiração de reservas, lembretes e sincronização com o Google | | |
 | Histórico de conversas no SQL Server, com operações idempotentes e passagem para atendimento humano | | |
 | Login da equipe (JWT com renovação e revogação), papéis de administrador e recepcionista e isolamento dos dados por clínica | | |
-| Docker Compose (API + SQL Server; Ollama opcional) e 416 testes automatizados (1 depende do Ollama e 8 de um SQL Server real; os 8 rodam no CI) | | |
+| Docker Compose (API + SQL Server; Ollama opcional) e 424 testes automatizados (1 depende do Ollama e 8 de um SQL Server real; os 8 rodam no CI) | | |
 
 ## Destaques técnicos
 

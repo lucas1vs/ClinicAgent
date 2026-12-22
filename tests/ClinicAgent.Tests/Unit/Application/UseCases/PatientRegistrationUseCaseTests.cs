@@ -144,6 +144,27 @@ public class PatientRegistrationUseCaseTests
         Assert.Equal(AuthorizationStatus.Authorized, authorization.Status);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RegisterDependent_ShouldOnlyHaveAcceptanceWhenGuardianAccepted(bool guardianAccepted)
+    {
+        await using var ctx = await PatientRegistrationTestContext.CreateAsync();
+        var guardian = await ctx.Register.ExecuteAsync(ctx.MariaCommand());
+        await ctx.Verify.ExecuteAsync(guardian.EmailVerificationId, ctx.Email.LastCode);
+        if (!guardianAccepted)
+        {
+            await ctx.Context.Patients.ExecuteUpdateAsync(s => s.SetProperty(p => p.PrivacyAcceptedAt, (DateTime?)null));
+            ctx.Context.ChangeTracker.Clear();
+        }
+
+        var dependentId = await ctx.RegisterDependent.ExecuteAsync(new RegisterDependentCommand(
+            ctx.Clinic.ClinicId, guardian.ContactId, "Pedro", "Silva", "111.444.777-35", new DateOnly(2018, 3, 2)));
+
+        var dependent = await ctx.Context.Patients.SingleAsync(p => p.PatientId == dependentId);
+        Assert.Equal(guardianAccepted, dependent.PrivacyAcceptedAt is not null);
+    }
+
     [Fact]
     public async Task RegisterDependent_WithUnverifiedGuardian_ShouldThrow()
     {
@@ -165,6 +186,43 @@ public class PatientRegistrationUseCaseTests
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             ctx.RegisterDependent.ExecuteAsync(new RegisterDependentCommand(
                 ctx.Clinic.ClinicId, guardian.ContactId, "João", "Silva", "111.444.777-35", new DateOnly(1995, 3, 2))));
+    }
+
+    [Fact]
+    public async Task AcceptPrivacyNotice_ShouldRecordTheTimeAndKeepTheFirstOne()
+    {
+        await using var ctx = await PatientRegistrationTestContext.CreateAsync();
+        var patient = await ctx.AddPatientWithoutAcceptanceAsync();
+        var firstAcceptance = ctx.Time.GetUtcNow().UtcDateTime;
+
+        await ctx.AcceptPrivacyNotice.ExecuteAsync(patient.PatientId, accepted: true);
+        ctx.Time.Advance(TimeSpan.FromDays(1));
+        await ctx.AcceptPrivacyNotice.ExecuteAsync(patient.PatientId, accepted: true);
+
+        var saved = await ctx.Context.Patients.AsNoTracking().SingleAsync();
+        Assert.Equal(firstAcceptance, saved.PrivacyAcceptedAt);
+        Assert.Equal(DateTimeKind.Utc, saved.PrivacyAcceptedAt!.Value.Kind);
+    }
+
+    [Fact]
+    public async Task AcceptPrivacyNotice_WhenNotAccepted_ShouldThrowAndRecordNothing()
+    {
+        await using var ctx = await PatientRegistrationTestContext.CreateAsync();
+        var patient = await ctx.AddPatientWithoutAcceptanceAsync();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            ctx.AcceptPrivacyNotice.ExecuteAsync(patient.PatientId, accepted: false));
+
+        Assert.Null((await ctx.Context.Patients.AsNoTracking().SingleAsync()).PrivacyAcceptedAt);
+    }
+
+    [Fact]
+    public async Task AcceptPrivacyNotice_WithUnknownPatient_ShouldThrowKeyNotFound()
+    {
+        await using var ctx = await PatientRegistrationTestContext.CreateAsync();
+
+        await Assert.ThrowsAsync<KeyNotFoundException>(() =>
+            ctx.AcceptPrivacyNotice.ExecuteAsync(Guid.NewGuid(), accepted: true));
     }
 
     [Fact]

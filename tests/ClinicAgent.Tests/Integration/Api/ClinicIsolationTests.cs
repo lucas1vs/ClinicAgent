@@ -158,7 +158,8 @@ public class ClinicIsolationTests : IClassFixture<GoogleCalendarApiFactory>, IAs
             ("POST", $"{appointment}/reschedule", new { contactId = c.Patient.ContactId, newStartAt = c.FreeSlot }),
             ("POST", $"{appointment}/cancel", contact),
             ("POST", $"{appointment}/cancel-by-clinic", null),
-            ("DELETE", $"/api/schedule-blocks/{c.ScheduleBlockId}", null)
+            ("DELETE", $"/api/schedule-blocks/{c.ScheduleBlockId}", null),
+            ("POST", $"/api/patients/{c.Patient.PatientId}/privacy-acceptance", new { accepted = true })
         ];
     }
 
@@ -179,7 +180,7 @@ public class ClinicIsolationTests : IClassFixture<GoogleCalendarApiFactory>, IAs
         Hours = await db.WorkingHours.CountAsync(x => x.ProfessionalId == c.ProfessionalId),
         Appointments = await db.Appointments.Where(x => x.ProfessionalId == c.ProfessionalId).Select(x => new { x.AppointmentId, x.Status, x.StartAt }).ToListAsync(),
         Blocks = await db.ScheduleBlocks.CountAsync(x => x.ProfessionalId == c.ProfessionalId),
-        Patients = await db.Patients.Where(x => x.ClinicId == c.Admin.ClinicId).Select(x => x.PatientId).ToListAsync(),
+        Patients = await db.Patients.Where(x => x.ClinicId == c.Admin.ClinicId).Select(x => new { x.PatientId, x.PrivacyAcceptedAt }).ToListAsync(),
         Users = await db.ClinicMemberships.Where(x => x.ClinicId == c.Admin.ClinicId).OrderBy(x => x.CreatedAt).Select(x => new { x.UserId, x.Role, x.IsActive }).ToListAsync()
     }));
 
@@ -298,6 +299,30 @@ public class ClinicIsolationTests : IClassFixture<GoogleCalendarApiFactory>, IAs
         // Na mesma clínica continua único.
         Assert.Equal(HttpStatusCode.Conflict,
             (await RegisterAsync(_a.Receptionist.Client, "+5511944444444", Cpf)).StatusCode);
+    }
+
+    // A mesma pessoa nas duas clínicas, sem aceite em nenhuma: o aceite dado a A não vale para B.
+    [Fact]
+    public async Task PrivacyAcceptance_ShouldBeRecordedOnlyInTheClinicThatAsked()
+    {
+        await QueryAsync(db => db.Patients
+            .Where(p => p.PatientId == _a.Patient.PatientId || p.PatientId == _b.Patient.PatientId)
+            .ExecuteUpdateAsync(s => s.SetProperty(p => p.PrivacyAcceptedAt, (DateTime?)null)));
+        var client = _a.Receptionist.Client;
+        var url = $"/api/patients/{_a.Patient.PatientId}";
+
+        Assert.Null((await client.GetFromJsonAsync<PatientResponse>(url))!.PrivacyAcceptedAt);
+        Assert.Equal(HttpStatusCode.Conflict,
+            (await client.PostAsJsonAsync($"{url}/privacy-acceptance", new { accepted = false })).StatusCode);
+        Assert.Null((await client.GetFromJsonAsync<PatientResponse>(url))!.PrivacyAcceptedAt);
+
+        var accepted = await ReadAsync<PatientResponse>(
+            await client.PostAsJsonAsync($"{url}/privacy-acceptance", new { accepted = true }));
+
+        Assert.NotNull(accepted.PrivacyAcceptedAt);
+        Assert.Equal(accepted.PrivacyAcceptedAt, (await client.GetFromJsonAsync<PatientResponse>(url))!.PrivacyAcceptedAt);
+        Assert.Null((await _b.Receptionist.Client.GetFromJsonAsync<PatientResponse>(
+            $"/api/patients/{_b.Patient.PatientId}"))!.PrivacyAcceptedAt);
     }
 
     [Fact]

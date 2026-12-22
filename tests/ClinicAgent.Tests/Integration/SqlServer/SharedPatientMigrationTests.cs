@@ -141,21 +141,25 @@ public sealed class SharedPatientMigrationTests : IDisposable
         Assert.Equal(("Maria", "Silva", "pessoa@email.com"), (patient.FirstName, patient.LastName, patient.Email));
         Assert.All(agenda, a => Assert.Equal(patient.PatientId, a.PatientId));
 
-        // Remarcar, cancelar e marcar de novo, sem recadastrar.
+        // Remarcar e cancelar funcionam sem recadastrar; marcar de novo exige antes o aceite do aviso de A.
         var contact = new { contactId = _contact.ContactId };
         var rescheduled = await ReadAsync<AppointmentResponse>(await staff.PostAsJsonAsync(
             $"/api/appointments/{_inA.AppointmentId}/reschedule",
             new { contactId = _contact.ContactId, newStartAt = _inA.StartAt.AddDays(1) }));
         Assert.True((await staff.PostAsJsonAsync(
             $"/api/appointments/{rescheduled.AppointmentId}/cancel", contact)).IsSuccessStatusCode);
-        var booked = await ReadAsync<AppointmentResponse>(await staff.PostAsJsonAsync("/api/appointments", new
+        var newBooking = new
         {
             patientId = patient.PatientId,
             contactId = _contact.ContactId,
             professionalId = _a.Professional.ProfessionalId,
             serviceId = _a.Service.ServiceId,
             startAt = _inA.StartAt.AddDays(2)
-        }));
+        };
+        Assert.Equal(HttpStatusCode.Conflict, (await staff.PostAsJsonAsync("/api/appointments", newBooking)).StatusCode);
+        Assert.True((await staff.PostAsJsonAsync(
+            $"/api/patients/{patient.PatientId}/privacy-acceptance", new { accepted = true })).IsSuccessStatusCode);
+        var booked = await ReadAsync<AppointmentResponse>(await staff.PostAsJsonAsync("/api/appointments", newBooking));
         Assert.True((await staff.PostAsJsonAsync(
             $"/api/appointments/{booked.AppointmentId}/confirm", contact)).IsSuccessStatusCode);
 

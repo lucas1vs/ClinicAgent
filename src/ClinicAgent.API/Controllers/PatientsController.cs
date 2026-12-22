@@ -75,6 +75,17 @@ public sealed class PatientsController : ControllerBase
         return NoContent();
     }
 
+    // Aceite do aviso de privacidade de um paciente que já tem cadastro na clínica.
+    [HttpPost("{patientId:guid}/privacy-acceptance")]
+    [ProducesResponseType(typeof(PatientResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<PatientResponse>> AcceptPrivacyNotice(
+        Guid patientId,
+        [FromBody] AcceptPrivacyNoticeRequest request,
+        [FromServices] AcceptPrivacyNoticeUseCase useCase) =>
+        Ok(PatientResponse.From(await useCase.ExecuteAsync(patientId, request.Accepted)));
+
     // Responsável cadastra um dependente menor de idade.
     [HttpPost("dependents")]
     [ProducesResponseType(typeof(PatientResponse), StatusCodes.Status201Created)]

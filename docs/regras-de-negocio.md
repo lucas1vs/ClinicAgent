@@ -29,6 +29,7 @@ Quando uma regra mudar, atualize este arquivo no mesmo PR que muda o código.
 - **Antecedência mínima:** 5 horas.
 - **Antecedência máxima:** 30 dias.
 - **Dados obrigatórios para marcar:** nome, CPF e e-mail. O e-mail é confirmado com um código de 6 dígitos (válido por 5 minutos, até 5 tentativas erradas, reenvio a cada 1 minuto e no máximo 5 vezes) antes da primeira marcação. O paciente também recebe o convite do Google Agenda nesse e-mail.
+- **Aceite do aviso de privacidade** (seção 12): sem ele registrado, o paciente não marca novas consultas. Confirmar, remarcar e cancelar uma consulta que já existe não depende dele.
 - **CPF:** validado pelos dígitos verificadores e único em cada clínica (a mesma pessoa em duas clínicas tem dois cadastros separados). Se o CPF já tiver cadastro, a resposta é só "fale com a clínica", sem dizer de quem é.
 - **Dependentes menores:** cadastrados pelo responsável já confirmado, sem e-mail próprio. Dependentes adultos aprovam pelo próprio WhatsApp (entra com a integração do WhatsApp).
 - O CPF é guardado criptografado, com HMAC para busca, como já está no domínio.
@@ -104,6 +105,9 @@ Também passa para a clínica, sem depender da IA, quando o paciente pede a excl
 
   > Para agendar, vou precisar do seu nome, CPF e e-mail. Esses dados são usados só para identificar você e organizar seus atendimentos na {nome da clínica}, e ficam guardados com segurança. Você pode pedir a qualquer momento para ver, corrigir ou apagar seus dados. Podemos continuar?
 - **O aceite vale para uma clínica só**, a que o aviso cita. A mesma pessoa em outra clínica precisa aceitar o aviso dela.
+- **Cadastro que já existe sem aceite:** a equipe mostra o aviso ao paciente (ou ao responsável, se for menor) e registra o aceite dele. Vale a data do primeiro aceite; registrar de novo não a muda. Sem um "sim" do paciente, nada é registrado.
+- **Dependente menor:** o aceite do responsável vale para ele no cadastro. Se o responsável ainda não aceitou, o do dependente também fica pendente e é registrado à parte.
+- O assistente não registra aceite: se a marcação for recusada por isso, ele passa a conversa para a clínica.
 - O CPF não aparece em logs nem nas mensagens enviadas à IA.
 - Pedido de exclusão de dados: a IA registra e passa para a clínica, que conclui manualmente.
 - **Etapa atual do assistente:** ele não pede CPF, nome nem e-mail (não há cadastro pelo canal), então o aviso acima ainda não é enviado; ele entra junto com o cadastro pelo canal. Como o paciente pode mandar dados por conta própria, CPF, e-mail e telefone são removidos das mensagens antes de gravar e antes de enviar à IA. O histórico de conversas (inclusive as que estão com a clínica) é apagado depois de 180 dias sem mensagens (configurável) ou a pedido, sempre por inteiro.

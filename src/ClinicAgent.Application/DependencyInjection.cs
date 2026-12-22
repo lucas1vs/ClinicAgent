@@ -92,6 +92,7 @@ public static class DependencyInjection
         services.AddScoped<VerifyPatientEmailUseCase>();
         services.AddScoped<ResendPatientEmailCodeUseCase>();
         services.AddScoped<RegisterDependentUseCase>();
+        services.AddScoped<AcceptPrivacyNoticeUseCase>();
 
         // Schedule Use Cases
         services.AddScoped<BlockScheduleUseCase>();

@@ -62,7 +62,9 @@ public class RegisterDependentUseCase
         var nowUtc = _timeProvider.GetUtcNow().UtcDateTime;
         var today = DateOnly.FromDateTime(nowUtc);
 
-        if (!authorized.Any(p => p.IsEmailVerified && !p.IsMinor(today)))
+        var guardians = authorized.Where(p => p.IsEmailVerified && !p.IsMinor(today)).ToList();
+
+        if (guardians.Count == 0)
             throw new InvalidOperationException(
                 "Para cadastrar um dependente, o responsável precisa ter o cadastro confirmado.");
 
@@ -81,7 +83,10 @@ public class RegisterDependentUseCase
 
         dependent.AssignToClinic(command.ClinicId);
         dependent.SetBirthDate(command.BirthDate, today);
-        dependent.AcceptPrivacyNotice(nowUtc);
+
+        // O aceite do responsável cobre o dependente. Se ele ainda não aceitou, o do dependente fica pendente.
+        if (guardians.Any(p => p.PrivacyAcceptedAt is not null))
+            dependent.AcceptPrivacyNotice(nowUtc);
 
         if (!dependent.IsMinor(today))
             throw new InvalidOperationException(
