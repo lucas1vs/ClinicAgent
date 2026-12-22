@@ -28,7 +28,7 @@ Essa separação é proposital: a IA entende a linguagem, e as regras ficam em c
 | Histórico de conversas no SQL Server, com operações idempotentes e passagem para atendimento humano | | |
 | Login da equipe (JWT com renovação e revogação), papéis de administrador e recepcionista e isolamento dos dados por clínica | | |
 | Aviso de privacidade por clínica, versionado, com o aceite dado pelo próprio paciente (ou pelo responsável legal) na conversa e consulta de pendências pela equipe | | |
-| Docker Compose (API + SQL Server; Ollama opcional) e 496 testes automatizados (1 depende do Ollama e 19 de um SQL Server real; os 19 rodam no CI) | | |
+| Docker Compose (API + SQL Server; Ollama opcional) e 505 testes automatizados (1 depende do Ollama e 24 de um SQL Server real; os 24 rodam no CI) | | |
 
 ## Destaques técnicos
 
@@ -104,13 +104,13 @@ ClinicAgent/
 
 ### Entidades principais
 
-`Clinic`, `Service`, `Professional`, `WorkingHours`, `ScheduleBlock`, `Patient`, `Contact`, `PatientContactAuthorization`, `PatientGuardianship`, `PrivacyNotice`, `PrivacyConsentRequest`, `PrivacyAcceptance`, `EmailVerification`, `Appointment`, `GoogleCalendarConnection`, `Conversation`, `ConversationMessage`, `ToolExecution`, `ClinicMembership`, `UserSession` e `RefreshToken`.
+`Clinic`, `Service`, `Professional`, `WorkingHours`, `ScheduleBlock`, `Patient`, `Contact`, `PatientContactAuthorization`, `PatientGuardianship`, `PrivacyNotice`, `PrivacyConsentRequest`, `PrivacyAcceptance`, `PrivacyRefusal`, `EmailVerification`, `Appointment`, `GoogleCalendarConnection`, `Conversation`, `ConversationMessage`, `ToolExecution`, `ClinicMembership`, `UserSession` e `RefreshToken`.
 
 ### Limitações conhecidas
 
 - **Login sem recuperação de senha por e-mail, sem 2FA e sem limite de tentativas por IP** (o bloqueio é por conta). Veja [`docs/autenticacao.md`](docs/autenticacao.md#limitações-conhecidas).
 - **O paciente não tem login.** As rotas de consulta são usadas pela equipe, que informa em nome de qual contato está agindo.
-- **O aceite de privacidade só pode ser dado pelo chat de demonstração**, porque ainda não há WhatsApp. Até lá, pacientes reais ficam pendentes, o que não impede marcar. Dois adultos cadastrados com o mesmo telefone também ficam pendentes, porque não dá para saber quem respondeu. Veja [`docs/assistente.md`](docs/assistente.md#limitações-conhecidas).
+- **O aceite de privacidade só pode ser dado pelo chat de demonstração**, porque ainda não há WhatsApp. Até lá, pacientes reais ficam pendentes, o que não impede marcar. Dois adultos cadastrados com o mesmo telefone também ficam pendentes, porque não dá para saber quem respondeu: o paciente é avisado, e a equipe assume se ele responder. Veja [`docs/assistente.md`](docs/assistente.md#limitações-conhecidas).
 - **Lembretes e avisos ao paciente ainda não são enviados:** a rotina gera o lembrete e o registra no log, até existir um canal (WhatsApp).
 - **O agente só roda pela rota de demonstração** (`/api/dev/chat`, só em Development, sempre com o contato de demonstração da configuração). Não há rota de chat para o paciente até existir um canal que comprove quem ele é (WhatsApp).
 - **Encaminhamento para a clínica sem aviso:** a conversa muda de estado, mas ninguém é notificado; a equipe vê pela rota `/api/dev/conversations/human`.
@@ -310,7 +310,7 @@ Configuração (`Assistant`): `MaxHistoryMessages` (20), `MaxPatientMessageLengt
 2. **O paciente responde na conversa.** Mande "Oi" no [chat de demonstração](#testar-o-assistente-de-ia-ollama): a resposta traz o texto oficial. Depois mande "Li e aceito" ou "Não aceito".
 3. **A equipe consulta** (administrador ou recepcionista):
    - `GET /api/clinics/{clinicId}/privacy-pending`: pacientes sem aceite da versão vigente;
-   - `GET /api/patients/{id}/privacy`: situação, responsável legal e histórico de aceites, com versão, data, quem respondeu e evidência;
+   - `GET /api/patients/{id}/privacy`: situação na versão vigente, última solicitação, responsável legal e histórico de aceites e recusas, com versão, data, quem respondeu e evidência;
    - `GET /api/clinics/{clinicId}/privacy-notices`: todas as versões.
 4. **Dependente menor:** o responsável legal é informado no cadastro (`POST /api/patients/dependents`, com `guardianPatientId`, `guardianContactId` e `relationship`, que é `"Parent"` ou `"LegalGuardian"`). Para menores cadastrados antes disso, `PUT /api/patients/{id}/guardian`.
 

@@ -44,9 +44,11 @@ public sealed class PrivacyController : ControllerBase
         return CreatedAtAction(nameof(ListNotices), new { clinicId }, PrivacyNoticeResponse.From(notice));
     }
 
-    // Pacientes ativos sem aceite da versão vigente. Sem aviso publicado, a lista vem vazia.
+    // Pacientes ativos sem aceite da versão vigente. Sem aviso publicado, a lista vem vazia. Com o texto vigente
+    // adulterado, 409: a pendência não é dos pacientes, e a clínica precisa publicar uma nova versão.
     [HttpGet("clinics/{clinicId:guid}/privacy-pending")]
     [ProducesResponseType(typeof(IEnumerable<PendingPrivacyResponse>), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<ActionResult<IEnumerable<PendingPrivacyResponse>>> ListPending(
         Guid clinicId,
         [FromServices] IPrivacyRepository repository,
@@ -57,6 +59,10 @@ public sealed class PrivacyController : ControllerBase
             throw new ArgumentException($"Use skip a partir de 0 e take de 1 a {MaxPageSize}.");
 
         var notice = await repository.GetCurrentNoticeAsync(clinicId);
+
+        if (notice is { HasIntactContent: false })
+            throw new InvalidOperationException(
+                "O texto do aviso vigente foi alterado fora do sistema. Publique uma nova versão.");
 
         return notice is null
             ? Ok(Array.Empty<PendingPrivacyResponse>())

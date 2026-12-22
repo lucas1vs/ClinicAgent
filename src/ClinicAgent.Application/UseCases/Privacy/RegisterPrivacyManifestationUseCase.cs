@@ -8,7 +8,7 @@ namespace ClinicAgent.Application.UseCases.Privacy;
 
 public sealed record PrivacyManifestation(bool Accepted, int NoticeVersion, int PatientCount);
 
-// O ÚNICO caminho que grava um aceite. Só roda dentro de uma conversa, sobre a mensagem que o paciente acabou de
+// O ÚNICO caminho que grava um aceite ou uma recusa. Só roda dentro de uma conversa, sobre a mensagem que o paciente acabou de
 // mandar: clínica, contato e canal vêm da sessão; paciente, responsável e versão vêm do banco. O parâmetro
 // accepts é só o que o modelo entendeu; quem decide é o texto do paciente (PrivacyAnswerDetector).
 public sealed class RegisterPrivacyManifestationUseCase
@@ -66,18 +66,23 @@ public sealed class RegisterPrivacyManifestationUseCase
 
         var notice = situation.Notice!;
 
+        var nowUtc = _timeProvider.GetUtcNow().UtcDateTime;
+
         foreach (var subject in awaiting)
         {
             if (accepts)
             {
                 await _privacyRepository.AddAcceptanceAsync(new PrivacyAcceptance(
                     subject.Request!, notice, subject.Relationship, session.ContactId, session.Channel,
-                    message, answer.Phrase!, _timeProvider.GetUtcNow().UtcDateTime));
+                    message, answer.Phrase!, nowUtc));
                 subject.Request!.MarkAccepted();
             }
             else
             {
-                subject.Request!.MarkRefused(message.MessageId, message.CreatedAt);
+                await _privacyRepository.AddRefusalAsync(new PrivacyRefusal(
+                    subject.Request!, notice, subject.Relationship, session.ContactId, session.Channel,
+                    message, answer.Phrase!, nowUtc));
+                subject.Request!.MarkRefused();
             }
         }
 
@@ -95,8 +100,10 @@ public sealed class RegisterPrivacyManifestationUseCase
         if (acceptances.Count > 0)
             return new PrivacyManifestation(true, acceptances[0].Notice.Version, acceptances.Count);
 
-        return await repository.GetRequestByRefusalMessageAsync(patientMessageId) is null
+        var refusals = await repository.ListRefusalsByEvidenceAsync(patientMessageId);
+
+        return refusals.Count == 0
             ? null
-            : new PrivacyManifestation(false, 0, 1);
+            : new PrivacyManifestation(false, refusals[0].Notice.Version, refusals.Count);
     }
 }

@@ -3,7 +3,8 @@ using ClinicAgent.Domain.Enums;
 namespace ClinicAgent.Domain.Entities;
 
 // Etapa em que está o pedido de manifestação de um paciente sobre uma versão do aviso. Fica no banco para uma
-// conversa interrompida continuar do mesmo ponto. Não é o aceite: o aceite é um PrivacyAcceptance.
+// conversa interrompida continuar do mesmo ponto. É só o estado atual: o histórico fica em PrivacyAcceptance e
+// PrivacyRefusal.
 public class PrivacyConsentRequest
 {
     public Guid PrivacyConsentRequestId { get; private set; }
@@ -21,11 +22,11 @@ public class PrivacyConsentRequest
     public Guid PromptMessageId { get; private set; }
 
     public PrivacyRequestStatus Status { get; private set; }
+
+    // Última vez que o aviso foi apresentado.
     public DateTime PresentedAt { get; private set; }
 
-    // Última recusa. Continua gravada se o paciente mudar de ideia depois.
-    public DateTime? RefusedAt { get; private set; }
-    public Guid? RefusalMessageId { get; private set; }
+    public PrivacyNotice Notice { get; private set; } = null!;
 
     private PrivacyConsentRequest()
     {
@@ -76,12 +77,10 @@ public class PrivacyConsentRequest
         Status = PrivacyRequestStatus.Accepted;
     }
 
-    public void MarkRefused(Guid messageId, DateTime refusedAtUtc)
+    public void MarkRefused()
     {
         EnsureAwaiting();
         Status = PrivacyRequestStatus.Refused;
-        RefusedAt = refusedAtUtc;
-        RefusalMessageId = messageId;
     }
 
     private void EnsureAwaiting()

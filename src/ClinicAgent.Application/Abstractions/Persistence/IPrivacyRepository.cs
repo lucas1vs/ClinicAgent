@@ -15,7 +15,8 @@ public interface IPrivacyRepository
 
     Task<IReadOnlyList<PrivacyConsentRequest>> ListRequestsAsync(Guid privacyNoticeId, IReadOnlyCollection<Guid> patientIds);
 
-    Task<PrivacyConsentRequest?> GetRequestByRefusalMessageAsync(Guid messageId);
+    // A solicitação apresentada por último a um paciente, em qualquer versão, com o aviso carregado.
+    Task<PrivacyConsentRequest?> GetLastRequestAsync(Guid patientId);
 
     Task AddRequestAsync(PrivacyConsentRequest request);
 
@@ -24,10 +25,16 @@ public interface IPrivacyRepository
     // Aceites comprovados por uma mensagem do paciente, com o aviso carregado.
     Task<IReadOnlyList<PrivacyAcceptance>> ListAcceptancesByEvidenceAsync(Guid messageId);
 
-    // Histórico de um paciente, do mais novo para o mais antigo, com o aviso e quem manifestou.
-    Task<IReadOnlyList<PrivacyAcceptance>> ListHistoryAsync(Guid patientId);
+    // Recusas comprovadas por uma mensagem do paciente, com o aviso carregado.
+    Task<IReadOnlyList<PrivacyRefusal>> ListRefusalsByEvidenceAsync(Guid messageId);
+
+    // Aceites e recusas de um paciente, com o aviso e quem manifestou.
+    Task<IReadOnlyList<PrivacyAcceptance>> ListAcceptanceHistoryAsync(Guid patientId);
+    Task<IReadOnlyList<PrivacyRefusal>> ListRefusalHistoryAsync(Guid patientId);
 
     Task AddAcceptanceAsync(PrivacyAcceptance acceptance);
+
+    Task AddRefusalAsync(PrivacyRefusal refusal);
 
     // Pacientes ativos da clínica sem aceite desta versão, em ordem de nome.
     Task<IReadOnlyList<Patient>> ListPatientsWithoutAcceptanceAsync(PrivacyNotice notice, int skip, int take);

@@ -26,7 +26,8 @@ public sealed record ChatMessageResult(
 // - Conversa com a clínica (Human): a mensagem é gravada e nem o modelo nem as ferramentas rodam.
 // - Pedido de pessoa, urgência, reclamação ou exclusão de dados: vai para a clínica sem passar pelo modelo.
 // - Aviso de privacidade: o texto oficial e a confirmação do aceite são escritos pelo código. Uma resposta explícita
-//   do paciente é registrada mesmo que o modelo esqueça a ferramenta; uma ambígua nunca é.
+//   do paciente é registrada mesmo que o modelo esqueça a ferramenta; uma ambígua nunca é. Se não dá para saber
+//   quem está falando, o paciente é avisado, e a conversa vai para a clínica quando ele responde ou pede o aviso.
 // - Modelo falhou: com operação concluída, responde pelo resultado gravado; sem operação, 503 e o turno
 //   fica Failed (pode ser tentado de novo com o mesmo messageId).
 public sealed class HandleChatMessageUseCase
@@ -192,6 +193,15 @@ public sealed class HandleChatMessageUseCase
             return new ChatMessageResult(conversation.ConversationId, conversation.Status, text, true, false);
         }
 
+        // Resposta ao aviso de privacidade de alguém que não dá para identificar: nada é registrado.
+        if (await _privacyReplies.NeedsIdentificationAsync(session, turn))
+        {
+            conversation.HandOffToHuman(PrivacyTexts.IdentityHandoffReason, nowUtc);
+            await FinishTurnAsync(conversation, turn, PrivacyTexts.IdentityHandoffReply, ++lastSequence, nowUtc);
+            return new ChatMessageResult(
+                conversation.ConversationId, conversation.Status, PrivacyTexts.IdentityHandoffReply, true, false);
+        }
+
         // Grava a mensagem e reserva a conversa antes de chamar o modelo.
         await _conversations.SaveChangesAsync();
 
@@ -293,13 +303,19 @@ public sealed class HandleChatMessageUseCase
         else
         {
             var privacy = await _privacyReplies.ComposeAsync(
-                session, clinic, turn, response?.Text?.Trim() ?? "", privacyTools.NoticeRequested);
+                session, clinic, conversation, turn, response?.Text?.Trim() ?? "", privacyTools.NoticeRequested);
             official = privacy.Official;
             onReplyCreated = privacy.OnReplyCreated;
 
             // A confirmação vem do resultado gravado, não do que o modelo escreveu.
             reply = JoinParagraphs(RecoveryReply.DescribePrivacy(executions), privacy.ModelText)
                 ?? (official is null ? FallbackReply : "");
+
+            if (privacy.NeedsIdentification)
+            {
+                conversation.HandOffToHuman(PrivacyTexts.IdentityHandoffReason, Now());
+                reply = Join(recovery, PrivacyTexts.IdentityHandoffReply);
+            }
         }
 
         // O texto oficial entra inteiro e sem alteração; só o resto é limpo e, se preciso, cortado.

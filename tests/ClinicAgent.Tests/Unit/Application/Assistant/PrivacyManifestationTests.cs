@@ -48,6 +48,12 @@ public class PrivacyManifestationTests
         return await ctx.Scheduling.Context.PrivacyAcceptances.Include(a => a.Notice).OrderBy(a => a.Notice.Version).ToListAsync();
     }
 
+    private static async Task<List<PrivacyRefusal>> RefusalsAsync(AssistantTestContext ctx)
+    {
+        ctx.Scheduling.Context.ChangeTracker.Clear();
+        return await ctx.Scheduling.Context.PrivacyRefusals.OrderBy(r => r.RefusedAt).ToListAsync();
+    }
+
     private static async Task<List<PrivacyConsentRequest>> RequestsAsync(AssistantTestContext ctx)
     {
         ctx.Scheduling.Context.ChangeTracker.Clear();
@@ -240,7 +246,10 @@ public class PrivacyManifestationTests
         Assert.Single(await AcceptancesAsync(ctx));
         var request = Assert.Single(await RequestsAsync(ctx));
         Assert.Equal(PrivacyRequestStatus.Accepted, request.Status);
-        Assert.NotNull(request.RefusedAt); // a recusa anterior continua registrada
+
+        // Os dois eventos ficam no histórico, cada um com a própria evidência.
+        var refusal = Assert.Single(await RefusalsAsync(ctx));
+        Assert.Equal(("Não aceito", (await ctx.MessagesAsync())[2].MessageId), (refusal.EvidenceText, refusal.EvidenceMessageId));
     }
 
     [Fact]
@@ -410,20 +419,128 @@ public class PrivacyManifestationTests
         Assert.DoesNotContain(await RequestsAsync(ctx), r => r.PatientId == lucas.PatientId);
     }
 
-    // Dois adultos com o mesmo número: não dá para saber quem respondeu, então ninguém é presumido.
+    // Cada recusa é um registro novo; a apresentação seguinte só muda o estado da solicitação.
     [Fact]
-    public async Task TwoAdultsOwningTheSamePhone_ShouldNotProduceAnyAcceptance()
+    public async Task RefusingAgain_AfterANewPresentation_ShouldKeepBothRefusals()
+    {
+        await using var ctx = await CreateAsync();
+        await PresentAsync(ctx);
+        ctx.Model.Reply("Certo.").CallTool("ApresentarAvisoPrivacidade").Reply("Segue.").Reply("Certo.").Reply("Certo.");
+
+        await ctx.SendAsync("Não aceito", messageId: "m1");
+        await ctx.SendAsync("Não aceito", messageId: "m1");
+        var first = Assert.Single(await RefusalsAsync(ctx));
+        Assert.Equal((ctx.Scheduling.Patient.PatientId, PatientRelationship.Self, ConversationChannel.DevelopmentChat, "m1"),
+            (first.DeclarantPatientId, first.Relationship, first.Channel, first.EvidenceExternalMessageId));
+        Assert.Equal((ctx.Scheduling.Clinic.ClinicId, PrivacyNotice.ComputeHash(NoticeText), DateTimeKind.Utc),
+            (first.ClinicId, first.NoticeContentHash, first.RefusedAt.Kind));
+
+        ctx.Scheduling.Time.Advance(TimeSpan.FromMinutes(1));
+        await ctx.SendAsync("Quero ver o aviso de novo");
+
+        Assert.Equal(PrivacyRequestStatus.Awaiting, Assert.Single(await RequestsAsync(ctx)).Status);
+        Assert.Equal(first.PrivacyRefusalId, Assert.Single(await RefusalsAsync(ctx)).PrivacyRefusalId);
+
+        ctx.Scheduling.Time.Advance(TimeSpan.FromMinutes(1));
+        await ctx.SendAsync("Não aceito");
+
+        var refusals = await RefusalsAsync(ctx);
+        Assert.Equal(2, refusals.Count);
+        Assert.Equal((first.PrivacyRefusalId, first.RefusedAt, first.NoticeMessageId),
+            (refusals[0].PrivacyRefusalId, refusals[0].RefusedAt, refusals[0].NoticeMessageId));
+        Assert.True(refusals[1].RefusedAt > first.RefusedAt);
+        Assert.NotEqual(first.NoticeMessageId, refusals[1].NoticeMessageId);
+
+        // Sem uma nova apresentação, repetir "não aceito" não responde a nada.
+        await ctx.SendAsync("Não aceito o aviso");
+        Assert.Equal(2, (await RefusalsAsync(ctx)).Count);
+        Assert.Empty(await AcceptancesAsync(ctx));
+    }
+
+    [Fact]
+    public async Task GuardianRefusal_ShouldBeRecordedForEachPerson()
+    {
+        await using var ctx = await CreateAsync();
+        var maria = ctx.Scheduling.Patient;
+        var pedro = await AddPatientAsync(ctx, "Pedro", ownPhone: false, minor: true, guardian: maria);
+        await PresentAsync(ctx);
+        ctx.Model.Reply("Certo.");
+
+        await ctx.SendAsync("Não aceito");
+
+        var refusals = await RefusalsAsync(ctx);
+        Assert.Equal(2, refusals.Count);
+        Assert.All(refusals, r => Assert.Equal(maria.PatientId, r.DeclarantPatientId));
+        Assert.Equal(PatientRelationship.Parent, refusals.Single(r => r.PatientId == pedro.PatientId).Relationship);
+    }
+
+    // Dois adultos com o mesmo número: não dá para saber quem respondeu, então ninguém é presumido. O paciente é
+    // avisado uma vez, sem nome nenhum, e continua podendo marcar.
+    [Fact]
+    public async Task TwoAdultsOnTheSamePhone_ShouldExplainOnce_AndHandOffTheAnswer()
     {
         await using var ctx = await CreateAsync();
         await AddPatientAsync(ctx, "Pedro", ownPhone: false, minor: true, guardian: ctx.Scheduling.Patient);
         await AddPatientAsync(ctx, "João", ownPhone: true);
-        ctx.Model.Reply("Olá!").CallTool(Tool, Accepts(true)).Reply("Certo.");
+        ctx.Model.Reply("Olá!")
+            .CallTool("MarcarConsulta", ctx.BookArguments()).Reply("Reservei terça às 9h. Confirma?");
 
-        await ctx.SendAsync("Oi");
-        await ctx.SendAsync("Li e aceito");
+        var first = await ctx.SendAsync("Oi");
+        var booking = await ctx.SendAsync("Quero marcar uma limpeza terça às 9h");
 
+        Assert.Equal($"Olá!\n\n{PrivacyTexts.IdentityUnclearReply}", first.Reply);
+        Assert.Equal(ConversationStatus.Assistant, first.Status);
+        Assert.All(new[] { "Maria", "João", "Pedro", NoticeText }, text => Assert.DoesNotContain(text, first.Reply));
+        Assert.Equal("Reservei terça às 9h. Confirma?", booking.Reply);
+        Assert.Single(await ctx.AppointmentsAsync());
+
+        var modelCalls = ctx.Model.Calls.Count;
+        var answer = await ctx.SendAsync("Li e aceito");
+
+        // A resposta não vale para ninguém: vai para a clínica, sem passar pelo modelo.
+        Assert.Equal((PrivacyTexts.IdentityHandoffReply, ConversationStatus.Human, true),
+            (answer.Reply, answer.Status, answer.HandedOffNow));
+        Assert.Equal(modelCalls, ctx.Model.Calls.Count);
+        Assert.Equal(PrivacyTexts.IdentityHandoffReason, (await ctx.ConversationAsync()).HandoffReason);
         Assert.Empty(await AcceptancesAsync(ctx));
+        Assert.Empty(await RefusalsAsync(ctx));
         Assert.Empty(await RequestsAsync(ctx));
+    }
+
+    [Fact]
+    public async Task UnclearIdentity_AskingForTheNoticeOrForHelp_ShouldHandOff()
+    {
+        await using var ctx = await CreateAsync();
+        await AddPatientAsync(ctx, "João", ownPhone: true);
+        ctx.Model.Reply("Olá!").CallTool("ApresentarAvisoPrivacidade").Reply("Segue o aviso.");
+        await ctx.SendAsync("Oi");
+
+        var asked = await ctx.SendAsync("Quero ver o aviso de privacidade");
+
+        Assert.Equal((PrivacyTexts.IdentityHandoffReply, ConversationStatus.Human), (asked.Reply, asked.Status));
+        Assert.Empty(await RequestsAsync(ctx));
+
+        // A frase que a explicação sugere também leva à equipe.
+        Assert.Contains("Falar com atendente", PrivacyTexts.IdentityUnclearReply);
+        Assert.NotNull(HandoffDetector.Detect("Falar com atendente"));
+    }
+
+    // O aviso foi mostrado a Maria, e só depois outro adulto foi cadastrado com o mesmo telefone.
+    [Fact]
+    public async Task IdentityBecomingUnclear_ShouldNotRecordTheAnswer_NorChangeTheRequest()
+    {
+        await using var ctx = await CreateAsync();
+        await PresentAsync(ctx);
+        var before = Assert.Single(await RequestsAsync(ctx));
+        await AddPatientAsync(ctx, "João", ownPhone: true);
+
+        var result = await ctx.SendAsync("Aceito");
+
+        Assert.Equal(PrivacyTexts.IdentityHandoffReply, result.Reply);
+        var after = Assert.Single(await RequestsAsync(ctx));
+        Assert.Equal((PrivacyRequestStatus.Awaiting, before.PresentedAt, before.PromptMessageId),
+            (after.Status, after.PresentedAt, after.PromptMessageId));
+        Assert.Empty(await AcceptancesAsync(ctx));
     }
 
     [Fact]

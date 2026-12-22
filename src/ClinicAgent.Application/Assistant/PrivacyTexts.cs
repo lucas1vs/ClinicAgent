@@ -26,6 +26,22 @@ public static partial class PrivacyTexts
 
     public const string Reminder = NotRecordedReply + " " + HowToAnswer;
 
+    // Não dá para saber quem está falando. Não diz de quem são os cadastros nem que há mais de um.
+    private const string IdentityUnclear =
+        "Para continuar com o aviso de privacidade, precisamos confirmar a qual cadastro este atendimento pertence.";
+
+    public const string IdentityUnclearReply = IdentityUnclear +
+        " Isso não impede você de marcar consultas. Para a equipe da clínica ajudar com isso, responda \"Falar com atendente\".";
+
+    public const string IdentityHandoffReply = IdentityUnclear +
+        " Vou encaminhar você para a equipe da clínica ajudar com isso.";
+
+    public const string IdentityHandoffReason = "Confirmar de quem é o telefone, para o aviso de privacidade";
+
+    // A mensagem do assistente pedia uma resposta ao aviso? O texto oficial é sempre o fim da mensagem.
+    public static bool AsksForAnswer(string assistantMessage) =>
+        assistantMessage.EndsWith(HowToAnswer, StringComparison.Ordinal);
+
     public static string Present(string clinicName, PrivacyNotice notice, IReadOnlyList<PendingPrivacySubject> subjects)
     {
         var self = subjects.FirstOrDefault(s => s.Relationship == PatientRelationship.Self);

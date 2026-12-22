@@ -68,7 +68,7 @@ public sealed class AssistantTestContext : IAsyncDisposable
             ToolsFactory(s),
             Reconciler(s),
             new RegisterPrivacyManifestationUseCase(consent, privacy, repository, s.Time),
-            new PrivacyReplyComposer(consent, privacy, s.Time),
+            new PrivacyReplyComposer(consent, privacy, repository, s.Time),
             Fingerprint,
             Options,
             s.Time);

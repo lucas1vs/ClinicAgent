@@ -89,8 +89,10 @@ As regras estão em [`regras-de-negocio.md`, seção 12](regras-de-negocio.md#12
 
 1. **Apresentar.** Quando falta o aceite da versão vigente, `PrivacyReplyComposer` anexa o texto oficial, lido do banco, à resposta do assistente. O modelo não escreve esse texto e é instruído a não resumi-lo. O texto e o pedido em aberto (`PrivacyConsentRequests`) são gravados juntos, então uma conversa interrompida continua de onde parou.
 2. **Ler a resposta.** `PrivacyAnswerDetector` compara a mensagem com uma lista fechada de frases. Dúvida, pergunta ou frase desconhecida nunca viram aceite.
-3. **Registrar.** `RegisterPrivacyManifestationUseCase` é o único caminho que cria um aceite. Ele exige a mensagem do turno em andamento, um pedido apresentado antes dela e a versão ainda vigente e íntegra. O índice único (paciente, versão) impede duplicar.
+3. **Registrar.** `RegisterPrivacyManifestationUseCase` é o único caminho que cria um aceite ou uma recusa. Ele exige a mensagem do turno em andamento, um pedido apresentado antes dela e a versão ainda vigente e íntegra. Um índice único impede duplicar: um aceite por paciente e versão, uma recusa por paciente e mensagem.
 4. **Confirmar.** O texto "Seu aceite foi registrado" vem do resultado gravado, nunca do modelo. Se nada foi gravado, frases do modelo afirmando o registro são retiradas da resposta.
+
+**Quando não dá para saber quem está falando** (mais de um adulto dono do mesmo telefone, ou nenhum), o aviso não é apresentado e nenhum cadastro é alterado. O código explica isso uma vez por versão do aviso (`Conversations.IdentityUnclearNotifiedAt`), sem citar nomes. Uma resposta explícita ao aviso, ou um pedido para vê-lo, passa a conversa para a clínica com um texto fixo. Só receber a explicação não encaminha, porque isso impediria o paciente de marcar pela conversa.
 
 | Ferramenta | Parâmetros que o modelo escolhe |
 |---|---|
@@ -107,7 +109,7 @@ O canal vem da `AssistantSession`. Uma integração com o WhatsApp só precisa m
 - O assistente **não pede** CPF, nome, e-mail nem outros dados pessoais nesta etapa (regra no prompt; o canal não faz cadastro).
 - Mesmo assim, o paciente pode mandar dados por conta própria. **CPF, e-mail e telefone são trocados por marcadores** antes de gravar e antes de mandar ao modelo (`PersonalDataRedactor`). A resposta do modelo passa pelo mesmo filtro.
 - **Retenção:** conversas sem mensagens há mais de `Assistant:HistoryRetentionDays` dias (padrão 180; 0 desliga) são apagadas pela rotina automática, com as mensagens e o registro de operações. Vale para **qualquer status, inclusive conversas com a clínica**: como a clínica não é notificada, uma conversa esquecida não pode guardar dados para sempre. Cada mensagem do paciente (também as que ficam para a clínica) conta como atividade. Uma conversa com turno em andamento (`ProcessingMessageId` preenchido) nunca é apagada, por mais antigo que seja o turno: ele é verificado e fechado na próxima mensagem da conversa.
-- **Exclusão a pedido:** o pedido vai para a clínica (`HandoffDetector`), que apaga com `DELETE /api/dev/conversations/{id}`. As consultas e os aceites de privacidade não são apagados, porque são registros da clínica. O aceite guarda só a frase de aceite, não a conversa.
+- **Exclusão a pedido:** o pedido vai para a clínica (`HandoffDetector`), que apaga com `DELETE /api/dev/conversations/{id}`. As consultas, os aceites e as recusas do aviso de privacidade não são apagados, porque são registros da clínica. Eles guardam só a frase da resposta, não a conversa.
 - **Exclusão atômica:** a exclusão (a pedido ou pela retenção) apaga operações, mensagens e conversa numa única transação. Se uma etapa falhar, nada é apagado.
 
 ## Segurança do endpoint
@@ -129,7 +131,7 @@ A equipe da clínica entra com login ([`autenticacao.md`](autenticacao.md)), mas
 - **Conversa permanente:** o modelo só vê as últimas mensagens, e uma conversa antiga continua na mesma linha até a retenção apagá-la.
 - **Aceite só pelo chat de demonstração.** Sem o WhatsApp, os aceites são gravados com o canal `DevelopmentChat`, e o telefone vem da configuração: servem para demonstração, não como prova.
 - **Quem responde é identificado pelo telefone.** O sistema não tem como saber se outra pessoa usou o aparelho, e depende de a equipe ter cadastrado o telefone certo.
-- **Dois adultos cadastrados com o mesmo telefone** ficam pendentes, porque não há como distinguir quem escreveu.
+- **Dois adultos cadastrados com o mesmo telefone** ficam pendentes, porque não há como distinguir quem escreveu. O sistema explica e encaminha para a equipe, mas ainda não existe rota para corrigir a qual cadastro um telefone pertence.
 - **Menor que completa 18 anos:** o aceite dado pelo responsável continua no histórico e valendo para aquela versão. A partir daí o responsável não responde mais por ele, e a próxima versão precisa ser aceita pelo próprio paciente.
 - **Com a conversa em atendimento humano**, um "Li e aceito" fica gravado como mensagem, mas não vira aceite. O paciente responde de novo quando a conversa voltar para a IA.
 - **A lista de frases de aceite é curta de propósito:** um aceite escrito de outro jeito recebe o lembrete em vez de ser registrado.

@@ -38,6 +38,7 @@ public class AppDbContext : IdentityUserContext<ApplicationUser, Guid>
     public DbSet<PrivacyNotice> PrivacyNotices { get; set; }
     public DbSet<PrivacyConsentRequest> PrivacyConsentRequests { get; set; }
     public DbSet<PrivacyAcceptance> PrivacyAcceptances { get; set; }
+    public DbSet<PrivacyRefusal> PrivacyRefusals { get; set; }
     public DbSet<PatientGuardianship> PatientGuardianships { get; set; }
     public DbSet<ClinicMembership> ClinicMemberships { get; set; }
     public DbSet<UserSession> UserSessions { get; set; }
@@ -75,6 +76,7 @@ public class AppDbContext : IdentityUserContext<ApplicationUser, Guid>
         modelBuilder.Entity<PrivacyNotice>().HasQueryFilter(n => SeesAllClinics || n.ClinicId == VisibleClinicId);
         modelBuilder.Entity<PrivacyConsentRequest>().HasQueryFilter(r => SeesAllClinics || r.ClinicId == VisibleClinicId);
         modelBuilder.Entity<PrivacyAcceptance>().HasQueryFilter(a => SeesAllClinics || a.ClinicId == VisibleClinicId);
+        modelBuilder.Entity<PrivacyRefusal>().HasQueryFilter(r => SeesAllClinics || r.ClinicId == VisibleClinicId);
         modelBuilder.Entity<PatientGuardianship>()
             .HasQueryFilter(g => SeesAllClinics || g.Dependent.ClinicId == VisibleClinicId);
 

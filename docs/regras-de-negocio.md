@@ -113,7 +113,7 @@ O assistente ainda não coleta cadastro pela conversa. Como o paciente pode mand
 
 - Cada clínica tem o **próprio aviso**. O administrador publica o texto, e o sistema dá o número da versão, a data e o hash (SHA-256) do conteúdo.
 - **Uma versão publicada não muda.** Alterar o texto é publicar outra versão. Só uma fica vigente, e as anteriores ficam guardadas.
-- Se o texto de uma versão for alterado direto no banco, o hash não confere: ela deixa de ser apresentada e de aceitar respostas, e aparece com `contentIntact: false`.
+- Se o texto de uma versão for alterado direto no banco, o hash não confere: ela deixa de ser apresentada e de aceitar respostas, e aparece com `contentIntact: false`. Na consulta da equipe os pacientes ficam como `NoticeCompromised`, inclusive quem já tinha aceitado: é um problema do aviso, não uma resposta do paciente. O histórico não muda, e a saída é publicar uma nova versão.
 - Nenhum aviso é criado sozinho. **Enquanto a clínica não publicar o primeiro, nada é apresentado** e os pacientes aparecem sem aviso (`NoNotice`).
 - Texto sugerido, para a clínica revisar e completar antes de publicar:
 
@@ -125,8 +125,8 @@ O assistente ainda não coleta cadastro pela conversa. Como o paciente pode mand
 - O sistema anexa o texto oficial à resposta do assistente quando falta o aceite da versão vigente, e guarda que o apresentou. Se a conversa parar, a resposta vale quando o paciente voltar.
 - **Aceite explícito:** "Li e aceito", "Eu aceito o aviso" e frases equivalentes de uma lista fechada. Só "aceito" vale apenas logo depois do aviso ou do lembrete.
 - **Resposta ambígua** ("ok", "entendi", "sim", "talvez") não registra nada. Se veio logo depois do aviso, o paciente recebe um lembrete de como responder.
-- **Recusa** ("Não aceito") não gera aceite. Fica anotada com data, o aviso não é mostrado de novo por conta própria, e o paciente pode pedir para vê-lo e mudar de ideia.
-- **O que fica registrado:** clínica, paciente, versão e hash do aviso, data e hora em UTC, quem respondeu e a relação com o paciente, canal e evidência (a frase de aceite, os ids da mensagem do aviso e da resposta, e um HMAC da mensagem original). O registro nunca é alterado e continua existindo depois que a conversa é apagada.
+- **Recusa** ("Não aceito") não gera aceite. O aviso não é mostrado de novo por conta própria, e o paciente pode pedir para vê-lo e mudar de ideia. Cada recusa vira um registro próprio: uma nova apresentação, outra recusa ou um aceite posterior não a apaga.
+- **O que fica registrado, no aceite e na recusa:** clínica, paciente, versão e hash do aviso, data e hora em UTC, quem respondeu e a relação com o paciente, canal e evidência (a frase do paciente, os ids da mensagem do aviso e da resposta, e um HMAC da mensagem original). O registro nunca é alterado e continua existindo depois que a conversa é apagada.
 - **O aceite vale para uma clínica e uma versão.** Uma versão nova deixa o paciente pendente de novo, sem apagar o aceite anterior.
 - **Não impede marcar.** Sem aceite o paciente marca normalmente e continua pendente. Marcar ou confirmar uma consulta não é aceite.
 
@@ -134,12 +134,20 @@ O assistente ainda não coleta cadastro pela conversa. Como o paciente pode mand
 
 - Quem responde é o adulto dono do telefone da conversa (o telefone com que ele foi cadastrado). Ele responde por si e pelos menores de quem é o responsável legal, com um registro para cada um.
 - Outro adulto que só tem autorização para marcar não responde pelo menor.
-- Se dois adultos foram cadastrados com o mesmo telefone, não dá para saber quem escreveu: ninguém é presumido, e todos continuam pendentes.
+- Se dois adultos foram cadastrados com o mesmo telefone, não dá para saber quem escreveu: ninguém é presumido, o aviso não é apresentado, e todos continuam pendentes.
+  - O paciente recebe uma explicação, uma vez por versão do aviso, de que a clínica precisa confirmar a qual cadastro o atendimento pertence. A mensagem não cita nomes nem outros cadastros, e ele continua podendo marcar.
+  - Se ele responder ao aviso ou pedir para vê-lo, a conversa vai para a equipe. O mesmo vale quando o telefone não é o de nenhum adulto cadastrado.
 - Menor sem responsável legal informado continua pendente.
 
 ### Consulta pela equipe
 
-Administrador e recepcionista veem, só da própria clínica: a situação de cada paciente (`Accepted`, `Pending` ou `NoNotice`), a versão aceita, quando, por quem, a evidência, o histórico e a lista de pendentes. As rotas estão no [README](../README.md#aviso-de-privacidade).
+Administrador e recepcionista veem, só da própria clínica: a situação de cada paciente (`Accepted`, `Pending`, `NoNotice` ou `NoticeCompromised`), o detalhe de cada um e a lista de pendentes. O detalhe separa três informações:
+
+- **Situação** (`status`): se há aceite válido da versão vigente.
+- **Última solicitação** (`lastRequest`): quando o aviso foi apresentado pela última vez, em qual versão, e se espera resposta (`Awaiting`), foi aceita ou recusada.
+- **Histórico** (`history`): todos os aceites (`Acceptance`) e recusas (`Refusal`), do mais antigo para o mais novo, com data, versão, quem respondeu e evidência. Uma recusa no histórico não é o estado atual.
+
+Com o aviso vigente adulterado, a lista de pendentes responde 409 até a clínica publicar uma nova versão. As rotas estão no [README](../README.md#aviso-de-privacidade).
 
 ### Registros antigos
 

@@ -27,12 +27,13 @@ public sealed record PendingPrivacyResponse(Guid PatientId, string FirstName, st
         patient.PatientId, patient.FirstName, patient.LastName, patient.LegacyPrivacyAcceptedAt is not null);
 }
 
-public sealed record PrivacyAcceptanceResponse(
-    Guid PrivacyAcceptanceId,
+// Type: "Acceptance" ou "Refusal". OccurredAt: quando a resposta do paciente chegou (UTC).
+public sealed record PrivacyEventResponse(
+    string Type,
+    DateTime OccurredAt,
+    DateTime RecordedAt,
     int NoticeVersion,
     string NoticeContentHash,
-    DateTime AcceptedAt,
-    DateTime RecordedAt,
     Guid DeclarantPatientId,
     string DeclarantName,
     string Relationship,
@@ -41,41 +42,45 @@ public sealed record PrivacyAcceptanceResponse(
     Guid EvidenceMessageId,
     string? EvidenceExternalMessageId)
 {
-    public static PrivacyAcceptanceResponse From(PrivacyAcceptance acceptance) => new(
-        acceptance.PrivacyAcceptanceId,
-        acceptance.Notice.Version,
-        acceptance.NoticeContentHash,
-        acceptance.AcceptedAt,
-        acceptance.RecordedAt,
-        acceptance.DeclarantPatientId,
-        $"{acceptance.Declarant.FirstName} {acceptance.Declarant.LastName}",
-        acceptance.Relationship.ToString(),
-        acceptance.Channel.ToString(),
-        acceptance.EvidenceText,
-        acceptance.EvidenceMessageId,
-        acceptance.EvidenceExternalMessageId);
+    public static PrivacyEventResponse From(PrivacyManifestationEvent manifestation) => new(
+        manifestation is PrivacyAcceptance ? "Acceptance" : "Refusal",
+        manifestation.OccurredAt,
+        manifestation.RecordedAt,
+        manifestation.Notice.Version,
+        manifestation.NoticeContentHash,
+        manifestation.DeclarantPatientId,
+        $"{manifestation.Declarant.FirstName} {manifestation.Declarant.LastName}",
+        manifestation.Relationship.ToString(),
+        manifestation.Channel.ToString(),
+        manifestation.EvidenceText,
+        manifestation.EvidenceMessageId,
+        manifestation.EvidenceExternalMessageId);
 }
+
+// Última vez que o aviso foi apresentado ao paciente. Status: "Awaiting", "Accepted" ou "Refused".
+public sealed record PrivacyRequestResponse(int NoticeVersion, string Status, DateTime PresentedAt);
 
 public sealed record GuardianResponse(Guid PatientId, string Name, string Relationship);
 
-// Status: "NoNotice", "Pending" ou "Accepted", sempre sobre a versão vigente. PresentedAt e RefusedAt também.
+// Status: "NoNotice", "Pending", "Accepted" ou "NoticeCompromised", sempre sobre a versão vigente.
+// LastRequest pode ser de uma versão anterior. History: aceites e recusas, do mais antigo para o mais novo.
 // UnprovenLegacyRecordAt: data do modelo antigo, sem versão, canal nem evidência. Não vale como aceite.
 public sealed record PatientPrivacyResponse(
     Guid PatientId,
     string Status,
     int? CurrentNoticeVersion,
-    DateTime? PresentedAt,
-    DateTime? RefusedAt,
+    PrivacyRequestResponse? LastRequest,
     GuardianResponse? Guardian,
     DateTime? UnprovenLegacyRecordAt,
-    IReadOnlyList<PrivacyAcceptanceResponse> History)
+    IReadOnlyList<PrivacyEventResponse> History)
 {
     public static PatientPrivacyResponse From(PatientPrivacy privacy) => new(
         privacy.Patient.PatientId,
         privacy.Status.ToString(),
         privacy.CurrentNotice?.Version,
-        privacy.CurrentRequest?.PresentedAt,
-        privacy.CurrentRequest?.RefusedAt,
+        privacy.LastRequest is { } request
+            ? new PrivacyRequestResponse(request.Notice.Version, request.Status.ToString(), request.PresentedAt)
+            : null,
         privacy.Guardianship is { } guardianship
             ? new GuardianResponse(
                 guardianship.GuardianPatientId,
@@ -83,5 +88,5 @@ public sealed record PatientPrivacyResponse(
                 guardianship.Relationship.ToString())
             : null,
         privacy.Patient.LegacyPrivacyAcceptedAt,
-        privacy.History.Select(PrivacyAcceptanceResponse.From).ToList());
+        privacy.History.Select(PrivacyEventResponse.From).ToList());
 }

@@ -53,8 +53,14 @@ public class PrivacyRepository : IPrivacyRepository
             .Where(r => r.PrivacyNoticeId == privacyNoticeId && patientIds.Contains(r.PatientId))
             .ToListAsync();
 
-    public async Task<PrivacyConsentRequest?> GetRequestByRefusalMessageAsync(Guid messageId) =>
-        await _context.PrivacyConsentRequests.FirstOrDefaultAsync(r => r.RefusalMessageId == messageId);
+    public async Task<PrivacyConsentRequest?> GetLastRequestAsync(Guid patientId) =>
+        await _context.PrivacyConsentRequests
+            .AsNoTracking()
+            .Include(r => r.Notice)
+            .Where(r => r.PatientId == patientId)
+            .OrderByDescending(r => r.PresentedAt)
+            .ThenByDescending(r => r.Notice.Version)
+            .FirstOrDefaultAsync();
 
     public async Task AddRequestAsync(PrivacyConsentRequest request) =>
         await _context.PrivacyConsentRequests.AddAsync(request);
@@ -73,17 +79,34 @@ public class PrivacyRepository : IPrivacyRepository
             .Where(a => a.EvidenceMessageId == messageId)
             .ToListAsync();
 
-    public async Task<IReadOnlyList<PrivacyAcceptance>> ListHistoryAsync(Guid patientId) =>
+    public async Task<IReadOnlyList<PrivacyRefusal>> ListRefusalsByEvidenceAsync(Guid messageId) =>
+        await _context.PrivacyRefusals
+            .AsNoTracking()
+            .Include(r => r.Notice)
+            .Where(r => r.EvidenceMessageId == messageId)
+            .ToListAsync();
+
+    public async Task<IReadOnlyList<PrivacyAcceptance>> ListAcceptanceHistoryAsync(Guid patientId) =>
         await _context.PrivacyAcceptances
             .AsNoTracking()
             .Include(a => a.Notice)
             .Include(a => a.Declarant)
             .Where(a => a.PatientId == patientId)
-            .OrderByDescending(a => a.AcceptedAt)
+            .ToListAsync();
+
+    public async Task<IReadOnlyList<PrivacyRefusal>> ListRefusalHistoryAsync(Guid patientId) =>
+        await _context.PrivacyRefusals
+            .AsNoTracking()
+            .Include(r => r.Notice)
+            .Include(r => r.Declarant)
+            .Where(r => r.PatientId == patientId)
             .ToListAsync();
 
     public async Task AddAcceptanceAsync(PrivacyAcceptance acceptance) =>
         await _context.PrivacyAcceptances.AddAsync(acceptance);
+
+    public async Task AddRefusalAsync(PrivacyRefusal refusal) =>
+        await _context.PrivacyRefusals.AddAsync(refusal);
 
     public async Task<IReadOnlyList<Patient>> ListPatientsWithoutAcceptanceAsync(PrivacyNotice notice, int skip, int take) =>
         await _context.Patients

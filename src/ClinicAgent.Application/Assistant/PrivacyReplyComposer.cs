@@ -6,8 +6,10 @@ using ClinicAgent.Domain.Enums;
 namespace ClinicAgent.Application.Assistant;
 
 // ModelText: texto do modelo, sem afirmações falsas sobre o aceite. Official: texto fixo do sistema, anexado
-// depois dele. OnReplyCreated: marca o aviso como apresentado, na mesma gravação da resposta.
-public sealed record PrivacyReply(string ModelText, string? Official, Func<Guid, Task>? OnReplyCreated);
+// depois dele. OnReplyCreated: marca o aviso como apresentado, na mesma gravação da resposta. NeedsIdentification:
+// a conversa deve ir para a clínica, porque não dá para saber quem está falando.
+public sealed record PrivacyReply(
+    string ModelText, string? Official, Func<Guid, Task>? OnReplyCreated, bool NeedsIdentification = false);
 
 // Acrescenta à resposta do assistente o que o servidor tem a dizer sobre o aviso de privacidade. Apresentar o
 // aviso não depende de o modelo lembrar: se falta o aceite e ele ainda não foi mostrado, entra na resposta.
@@ -18,13 +20,18 @@ public sealed class PrivacyReplyComposer
 
     private readonly PrivacyConsentService _consent;
     private readonly IPrivacyRepository _privacyRepository;
+    private readonly IConversationRepository _conversationRepository;
     private readonly TimeProvider _timeProvider;
 
     public PrivacyReplyComposer(
-        PrivacyConsentService consent, IPrivacyRepository privacyRepository, TimeProvider timeProvider)
+        PrivacyConsentService consent,
+        IPrivacyRepository privacyRepository,
+        IConversationRepository conversationRepository,
+        TimeProvider timeProvider)
     {
         _consent = consent;
         _privacyRepository = privacyRepository;
+        _conversationRepository = conversationRepository;
         _timeProvider = timeProvider;
     }
 
@@ -32,8 +39,26 @@ public sealed class PrivacyReplyComposer
     public async Task<PrivacyAnswer> ReadAnswerAsync(AssistantSession session, ConversationMessage message) =>
         await _consent.ReadAnswerAsync(await _consent.GetSituationAsync(session.ClinicId, session.ContactId), message);
 
+    // O paciente respondeu ao aviso, mas não dá para saber quem ele é: a resposta não vale para ninguém, e só a
+    // clínica pode resolver.
+    public async Task<bool> NeedsIdentificationAsync(AssistantSession session, ConversationMessage message)
+    {
+        // O mais barato primeiro: quase nenhuma mensagem é uma resposta ao aviso.
+        if (!PrivacyAnswerDetector.Detect(message.Content, answersPrompt: true).IsExplicit)
+            return false;
+
+        if (!(await _consent.GetSituationAsync(session.ClinicId, session.ContactId)).IdentityUnclear)
+            return false;
+
+        var previous = await _conversationRepository.GetLastAssistantMessageBeforeAsync(message.ConversationId, message.Sequence);
+        var answersPrompt = previous is not null && PrivacyTexts.AsksForAnswer(previous.Content);
+
+        return PrivacyAnswerDetector.Detect(message.Content, answersPrompt).IsExplicit;
+    }
+
     public async Task<PrivacyReply> ComposeAsync(
-        AssistantSession session, Clinic clinic, ConversationMessage message, string modelText, bool noticeRequested)
+        AssistantSession session, Clinic clinic, Conversation conversation, ConversationMessage message,
+        string modelText, bool noticeRequested)
     {
         var situation = await _consent.GetSituationAsync(session.ClinicId, session.ContactId);
 
@@ -42,6 +67,21 @@ public sealed class PrivacyReplyComposer
                 modelText, noticeRequested ? PrivacyTexts.Show(clinic.Name, situation.Notice!) : null, null);
 
         var (text, claimed) = PrivacyTexts.RemoveFalseClaims(modelText);
+
+        if (situation.IdentityUnclear)
+        {
+            if (noticeRequested)
+                return new PrivacyReply(text, null, null, NeedsIdentification: true);
+
+            // Explica uma vez por versão do aviso. Nenhum paciente é escolhido nem alterado.
+            if (conversation.IdentityUnclearNotifiedAt is null ||
+                conversation.IdentityUnclearNotifiedAt < situation.Notice!.PublishedAt)
+                return new PrivacyReply(text, PrivacyTexts.IdentityUnclearReply, _ =>
+                {
+                    conversation.MarkIdentityUnclearNotified(_timeProvider.GetUtcNow().UtcDateTime);
+                    return Task.CompletedTask;
+                });
+        }
 
         if (situation.Notice is null || situation.Declarant is null)
         {

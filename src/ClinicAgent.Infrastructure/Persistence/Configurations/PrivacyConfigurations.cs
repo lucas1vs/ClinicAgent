@@ -62,20 +62,14 @@ public class PrivacyConsentRequestConfiguration : IEntityTypeConfiguration<Priva
         builder.Property(r => r.PresentedAt)
             .HasConversion(v => v, v => DateTime.SpecifyKind(v, DateTimeKind.Utc));
 
-        builder.Property(r => r.RefusedAt)
-            .HasConversion(v => v, v => v.HasValue ? DateTime.SpecifyKind(v.Value, DateTimeKind.Utc) : v);
-
         // Um pedido por paciente e versão do aviso.
         builder.HasIndex(r => new { r.PatientId, r.PrivacyNoticeId })
             .IsUnique();
 
-        // Verificação de uma recusa que ficou sem registro de conclusão.
-        builder.HasIndex(r => r.RefusalMessageId);
-
         builder.HasOne<Clinic>().WithMany().HasForeignKey(r => r.ClinicId).OnDelete(DeleteBehavior.Restrict);
         builder.HasOne<Patient>().WithMany().HasForeignKey(r => r.PatientId).OnDelete(DeleteBehavior.Restrict);
         builder.HasOne<Patient>().WithMany().HasForeignKey(r => r.DeclarantPatientId).OnDelete(DeleteBehavior.Restrict);
-        builder.HasOne<PrivacyNotice>().WithMany().HasForeignKey(r => r.PrivacyNoticeId).OnDelete(DeleteBehavior.Restrict);
+        builder.HasOne(r => r.Notice).WithMany().HasForeignKey(r => r.PrivacyNoticeId).OnDelete(DeleteBehavior.Restrict);
     }
 }
 
@@ -88,42 +82,34 @@ public class PrivacyAcceptanceConfiguration : IEntityTypeConfiguration<PrivacyAc
         builder.Property(a => a.PrivacyAcceptanceId)
             .ValueGeneratedNever();
 
-        builder.Property(a => a.NoticeContentHash)
-            .IsRequired()
-            .HasMaxLength(PrivacyNotice.HashLength)
-            .IsFixedLength();
-
         builder.Property(a => a.AcceptedAt)
             .HasConversion(v => v, v => DateTime.SpecifyKind(v, DateTimeKind.Utc));
 
-        builder.Property(a => a.RecordedAt)
-            .HasConversion(v => v, v => DateTime.SpecifyKind(v, DateTimeKind.Utc));
-
-        builder.Property(a => a.EvidenceExternalMessageId)
-            .HasMaxLength(ConversationMessage.MaxExternalIdLength);
-
-        builder.Property(a => a.EvidenceText)
-            .IsRequired()
-            .HasMaxLength(PrivacyAcceptance.MaxEvidenceTextLength);
-
-        builder.Property(a => a.EvidenceFingerprint)
-            .HasMaxLength(ConversationMessage.FingerprintLength)
-            .IsFixedLength();
-
-        // Só inclusão: um aceite gravado nunca é alterado.
-        builder.IsImmutableExcept();
+        builder.ConfigureManifestation();
 
         // Um aceite por paciente e versão: registrar de novo não duplica.
         builder.HasIndex(a => new { a.PatientId, a.PrivacyNoticeId })
             .IsUnique();
+    }
+}
 
-        builder.HasIndex(a => a.EvidenceMessageId);
+public class PrivacyRefusalConfiguration : IEntityTypeConfiguration<PrivacyRefusal>
+{
+    public void Configure(EntityTypeBuilder<PrivacyRefusal> builder)
+    {
+        builder.HasKey(r => r.PrivacyRefusalId);
 
-        builder.HasOne<Clinic>().WithMany().HasForeignKey(a => a.ClinicId).OnDelete(DeleteBehavior.Restrict);
-        builder.HasOne<Contact>().WithMany().HasForeignKey(a => a.DeclarantContactId).OnDelete(DeleteBehavior.Restrict);
-        builder.HasOne(a => a.Patient).WithMany().HasForeignKey(a => a.PatientId).OnDelete(DeleteBehavior.Restrict);
-        builder.HasOne(a => a.Declarant).WithMany().HasForeignKey(a => a.DeclarantPatientId).OnDelete(DeleteBehavior.Restrict);
-        builder.HasOne(a => a.Notice).WithMany().HasForeignKey(a => a.PrivacyNoticeId).OnDelete(DeleteBehavior.Restrict);
+        builder.Property(r => r.PrivacyRefusalId)
+            .ValueGeneratedNever();
+
+        builder.Property(r => r.RefusedAt)
+            .HasConversion(v => v, v => DateTime.SpecifyKind(v, DateTimeKind.Utc));
+
+        builder.ConfigureManifestation();
+
+        // A mesma versão pode ser recusada mais de uma vez, mas cada mensagem gera uma recusa só.
+        builder.HasIndex(r => new { r.PatientId, r.EvidenceMessageId })
+            .IsUnique();
     }
 }
 
@@ -150,8 +136,43 @@ public class PatientGuardianshipConfiguration : IEntityTypeConfiguration<Patient
     }
 }
 
-internal static class ImmutabilityExtensions
+internal static class PrivacyConfigurationExtensions
 {
+    // Colunas comuns a aceites e recusas. Só inclusão: um evento gravado nunca é alterado.
+    public static void ConfigureManifestation<T>(this EntityTypeBuilder<T> builder) where T : PrivacyManifestationEvent
+    {
+        builder.Ignore(e => e.OccurredAt);
+
+        builder.Property(e => e.NoticeContentHash)
+            .IsRequired()
+            .HasMaxLength(PrivacyNotice.HashLength)
+            .IsFixedLength();
+
+        builder.Property(e => e.RecordedAt)
+            .HasConversion(v => v, v => DateTime.SpecifyKind(v, DateTimeKind.Utc));
+
+        builder.Property(e => e.EvidenceExternalMessageId)
+            .HasMaxLength(ConversationMessage.MaxExternalIdLength);
+
+        builder.Property(e => e.EvidenceText)
+            .IsRequired()
+            .HasMaxLength(PrivacyManifestationEvent.MaxEvidenceTextLength);
+
+        builder.Property(e => e.EvidenceFingerprint)
+            .HasMaxLength(ConversationMessage.FingerprintLength)
+            .IsFixedLength();
+
+        builder.IsImmutableExcept();
+
+        builder.HasIndex(e => e.EvidenceMessageId);
+
+        builder.HasOne<Clinic>().WithMany().HasForeignKey(e => e.ClinicId).OnDelete(DeleteBehavior.Restrict);
+        builder.HasOne<Contact>().WithMany().HasForeignKey(e => e.DeclarantContactId).OnDelete(DeleteBehavior.Restrict);
+        builder.HasOne(e => e.Patient).WithMany().HasForeignKey(e => e.PatientId).OnDelete(DeleteBehavior.Restrict);
+        builder.HasOne(e => e.Declarant).WithMany().HasForeignKey(e => e.DeclarantPatientId).OnDelete(DeleteBehavior.Restrict);
+        builder.HasOne(e => e.Notice).WithMany().HasForeignKey(e => e.PrivacyNoticeId).OnDelete(DeleteBehavior.Restrict);
+    }
+
     // Chame depois de configurar as propriedades.
     public static void IsImmutableExcept<T>(this EntityTypeBuilder<T> builder, params string[] mutable) where T : class
     {

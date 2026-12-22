@@ -7,9 +7,10 @@ namespace ClinicAgent.Application.Services.Privacy;
 // Um paciente sem aceite da versão vigente, e o pedido já apresentado (se houver).
 public sealed record PendingPrivacySubject(Patient Patient, PatientRelationship Relationship, PrivacyConsentRequest? Request);
 
-// Notice: versão vigente da clínica. Declarant: quem está falando, quando dá para saber.
+// Notice: versão vigente da clínica. Declarant: quem está falando, quando dá para saber. IdentityUnclear: não dá
+// para saber, e há aceite pendente entre os cadastros deste telefone.
 public sealed record PrivacySituation(
-    PrivacyNotice? Notice, Patient? Declarant, IReadOnlyList<PendingPrivacySubject> Pending)
+    PrivacyNotice? Notice, Patient? Declarant, IReadOnlyList<PendingPrivacySubject> Pending, bool IdentityUnclear = false)
 {
     public bool IsAccepted => Notice is not null && Declarant is not null && Pending.Count == 0;
 
@@ -62,7 +63,12 @@ public sealed class PrivacyConsentService
             .ToList();
 
         if (owners is not [var declarant])
-            return new PrivacySituation(notice, null, []);
+        {
+            var patientIds = authorizations.Select(a => a.PatientId).Distinct().ToList();
+            var covered = await ListAcceptedAsync(notice, patientIds);
+
+            return new PrivacySituation(notice, null, [], IdentityUnclear: covered.Count < patientIds.Count);
+        }
 
         var guardianships = (await _privacyRepository.ListGuardianshipsAsync(declarant.PatientId))
             .ToDictionary(g => g.DependentPatientId, g => g.Relationship);
@@ -80,10 +86,7 @@ public sealed class PrivacyConsentService
             .Select(a => (a.Patient, guardianships[a.PatientId])));
 
         var ids = subjects.Select(s => s.Patient.PatientId).ToList();
-        var accepted = (await _privacyRepository.ListAcceptancesAsync(notice.PrivacyNoticeId, ids))
-            .Where(a => a.Covers(notice))
-            .Select(a => a.PatientId)
-            .ToHashSet();
+        var accepted = await ListAcceptedAsync(notice, ids);
         var requests = (await _privacyRepository.ListRequestsAsync(notice.PrivacyNoticeId, ids))
             .ToDictionary(r => r.PatientId);
 
@@ -93,6 +96,12 @@ public sealed class PrivacyConsentService
                 s.Patient, s.Relationship, requests.GetValueOrDefault(s.Patient.PatientId)))
             .ToList());
     }
+
+    private async Task<HashSet<Guid>> ListAcceptedAsync(PrivacyNotice notice, IReadOnlyCollection<Guid> patientIds) =>
+        (await _privacyRepository.ListAcceptancesAsync(notice.PrivacyNoticeId, patientIds))
+            .Where(a => a.Covers(notice))
+            .Select(a => a.PatientId)
+            .ToHashSet();
 
     // Lê a mensagem do paciente como resposta aos pedidos em espera nesta conversa.
     public async Task<PrivacyAnswer> ReadAnswerAsync(PrivacySituation situation, ConversationMessage message)

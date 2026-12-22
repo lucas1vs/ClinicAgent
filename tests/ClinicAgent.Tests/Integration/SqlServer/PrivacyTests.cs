@@ -113,11 +113,29 @@ public class PrivacyTests(PrivacyApiFactory factory) : IClassFixture<PrivacyApiF
         return body.GetProperty("reply").GetString()!;
     }
 
-    private async Task AcceptAsync(StaffLogin clinic, string phone)
+    private async Task AcceptAsync(StaffLogin clinic, string phone, bool present = true) =>
+        Assert.StartsWith(PrivacyTexts.AcceptedReply, await AnswerAsync(clinic, phone, "Li e aceito", present));
+
+    private async Task RefuseAsync(StaffLogin clinic, string phone, bool present = true) =>
+        Assert.StartsWith(PrivacyTexts.RefusedReply, await AnswerAsync(clinic, phone, "Não aceito", present));
+
+    // present: antes manda um "Oi", para o aviso ser mostrado.
+    private async Task<string> AnswerAsync(StaffLogin clinic, string phone, string answer, bool present)
     {
-        factory.Model.Reply("Olá!").Reply("Certo.");
-        await ChatAsync(clinic, phone, "Oi");
-        Assert.StartsWith(PrivacyTexts.AcceptedReply, await ChatAsync(clinic, phone, "Li e aceito"));
+        if (present)
+        {
+            factory.Model.Reply("Olá!");
+            await ChatAsync(clinic, phone, "Oi");
+        }
+
+        factory.Model.Reply("Certo.");
+        return await ChatAsync(clinic, phone, answer);
+    }
+
+    private async Task ShowAgainAsync(StaffLogin clinic, string phone)
+    {
+        factory.Model.CallTool("ApresentarAvisoPrivacidade").Reply("Segue.");
+        Assert.Contains("Aviso de privacidade da", await ChatAsync(clinic, phone, "Quero ver o aviso de novo"));
     }
 
     private async Task<T> QueryAsync<T>(Func<AppDbContext, Task<T>> query)
@@ -139,13 +157,16 @@ public class PrivacyTests(PrivacyApiFactory factory) : IClassFixture<PrivacyApiF
         Assert.Equal(("Pending", 1), (before!.Status, before.CurrentNoticeVersion));
         Assert.Empty(before.History);
         Assert.Null(before.UnprovenLegacyRecordAt);
+        Assert.Null(before.LastRequest);
         Assert.Equal([patient.PatientId], await PendingAsync(staff));
 
         await AcceptAsync(admin, phone);
 
         var after = await PrivacyAsync(staff, patient.PatientId);
         Assert.Equal("Accepted", after!.Status);
+        Assert.Equal((1, "Accepted"), (after.LastRequest!.NoticeVersion, after.LastRequest.Status));
         var acceptance = Assert.Single(after.History);
+        Assert.Equal("Acceptance", acceptance.Type);
         Assert.Equal((1, notice.ContentHash, patient.PatientId, "Maria Silva", "Self", "DevelopmentChat", "Li e aceito"),
             (acceptance.NoticeVersion, acceptance.NoticeContentHash, acceptance.DeclarantPatientId, acceptance.DeclarantName,
                 acceptance.Relationship, acceptance.Channel, acceptance.EvidenceText));
@@ -204,7 +225,7 @@ public class PrivacyTests(PrivacyApiFactory factory) : IClassFixture<PrivacyApiF
         Assert.Equal("Aviso de A.", notices![1].Content);
 
         await AcceptAsync(a, phone);
-        Assert.Equal([2, 1], (await PrivacyAsync(a, inA.PatientId))!.History.Select(h => h.NoticeVersion));
+        Assert.Equal([1, 2], (await PrivacyAsync(a, inA.PatientId))!.History.Select(h => h.NoticeVersion));
     }
 
     // As duas leem a versão 1 antes de qualquer uma gravar.
@@ -360,6 +381,8 @@ public class PrivacyTests(PrivacyApiFactory factory) : IClassFixture<PrivacyApiF
         await PublishAsync(b, "Aviso de B.");
         var phone = NewPhone();
         var patient = await RegisterAsync(b, phone);
+        await RefuseAsync(b, phone);
+        await ShowAgainAsync(b, phone);
         await AcceptAsync(b, phone);
 
         foreach (var url in new[]
@@ -373,10 +396,12 @@ public class PrivacyTests(PrivacyApiFactory factory) : IClassFixture<PrivacyApiF
         }
 
         // E o filtro do banco, sem passar pela API.
+        Assert.NotEmpty(await QueryAsync(x => x.PrivacyRefusals.Where(r => r.ClinicId == b.ClinicId).ToListAsync()));
         await using var db = factory.Database.CreateContext(TestClinicScope.Only(a.ClinicId));
         Assert.Empty(await db.PrivacyNotices.ToListAsync());
         Assert.Empty(await db.PrivacyConsentRequests.ToListAsync());
         Assert.Empty(await db.PrivacyAcceptances.ToListAsync());
+        Assert.Empty(await db.PrivacyRefusals.ToListAsync());
         Assert.Empty(await db.PatientGuardianships.ToListAsync());
     }
 
@@ -398,15 +423,182 @@ public class PrivacyTests(PrivacyApiFactory factory) : IClassFixture<PrivacyApiF
         Assert.Equal([patient.PatientId], await PendingAsync(admin));
     }
 
-    // Apagar a conversa (a pedido ou pela retenção) não apaga a prova do aceite.
+    // Estado atual, última solicitação e histórico são coisas diferentes, e o histórico nunca perde um evento.
     [SqlServerFact]
-    public async Task DeletingTheConversation_ShouldKeepTheAcceptance()
+    public async Task Refusals_ShouldStayInTheHistory_ApartFromTheCurrentState()
     {
         var admin = await factory.CreateClinicAsync();
         await PublishAsync(admin, "Aviso da clínica.");
         var phone = NewPhone();
         var patient = await RegisterAsync(admin, phone);
+
+        await RefuseAsync(admin, phone);
+        var refused = await PrivacyAsync(admin, patient.PatientId);
+        Assert.Equal(("Pending", "Refused", 1), (refused!.Status, refused.LastRequest!.Status, refused.LastRequest.NoticeVersion));
+        var first = Assert.Single(refused.History);
+        Assert.Equal(("Refusal", "Não aceito", "Self", patient.PatientId, 1),
+            (first.Type, first.EvidenceText, first.Relationship, first.DeclarantPatientId, first.NoticeVersion));
+
+        // Apresentado de novo: espera resposta, e a recusa anterior continua igual.
+        await ShowAgainAsync(admin, phone);
+        var shown = await PrivacyAsync(admin, patient.PatientId);
+        Assert.Equal(("Pending", "Awaiting"), (shown!.Status, shown.LastRequest!.Status));
+        Assert.True(shown.LastRequest.PresentedAt > refused.LastRequest.PresentedAt);
+        Assert.Equal(first, Assert.Single(shown.History));
+
+        await RefuseAsync(admin, phone, present: false);
+        await ShowAgainAsync(admin, phone);
+        await AcceptAsync(admin, phone, present: false);
+
+        var accepted = await PrivacyAsync(admin, patient.PatientId);
+        Assert.Equal(("Accepted", "Accepted"), (accepted!.Status, accepted.LastRequest!.Status));
+        Assert.Equal(["Refusal", "Refusal", "Acceptance"], accepted.History.Select(h => h.Type));
+        Assert.Equal(first, accepted.History[0]);
+        Assert.Equal(accepted.History.Select(h => h.OccurredAt).Order(), accepted.History.Select(h => h.OccurredAt));
+
+        // Versão nova: a última solicitação ainda é a da versão 1, e isso fica claro.
+        await PublishAsync(admin, "Aviso da clínica, revisado.");
+        var reopened = await PrivacyAsync(admin, patient.PatientId);
+        Assert.Equal(("Pending", 2, 1), (reopened!.Status, reopened.CurrentNoticeVersion, reopened.LastRequest!.NoticeVersion));
+        Assert.Equal(3, reopened.History.Count);
+    }
+
+    // A mesma mensagem não gera duas recusas, nem se algo furar o controle da aplicação. E nenhuma pode ser editada.
+    [SqlServerFact]
+    public async Task Database_ShouldRefuseDuplicatedAndEditedRefusals()
+    {
+        var admin = await factory.CreateClinicAsync();
+        await PublishAsync(admin, "Aviso da clínica.");
+        var phone = NewPhone();
+        var patient = await RegisterAsync(admin, phone);
+        await RefuseAsync(admin, phone);
+
+        await using var db = factory.Database.CreateContext();
+        var refusal = await db.PrivacyRefusals.SingleAsync(r => r.PatientId == patient.PatientId);
+        var columns = string.Join(", ", db.Entry(refusal).Metadata.GetProperties()
+            .Select(p => p.Name).Where(name => name != nameof(PrivacyRefusal.PrivacyRefusalId)));
+#pragma warning disable EF1002 // Nomes de colunas do próprio modelo.
+        var duplicate = await Assert.ThrowsAsync<SqlException>(() => db.Database.ExecuteSqlRawAsync(
+            $"INSERT INTO PrivacyRefusals (PrivacyRefusalId, {columns}) SELECT NEWID(), {columns} FROM PrivacyRefusals WHERE PrivacyRefusalId = '{refusal.PrivacyRefusalId}'"));
+#pragma warning restore EF1002
+        Assert.Equal(2601, duplicate.Number);
+
+        db.Entry(refusal).Property(r => r.RefusedAt).CurrentValue = DateTime.UtcNow;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => db.SaveChangesAsync());
+    }
+
+    // O texto foi trocado direto no banco: é problema do aviso, não uma resposta do paciente.
+    [SqlServerFact]
+    public async Task TamperedNotice_ShouldNotBeShownAsAccepted_AndKeepTheHistory()
+    {
+        var admin = await factory.CreateClinicAsync();
+        await PublishAsync(admin, "Aviso da clínica.");
+        var phone = NewPhone();
+        var accepted = await RegisterAsync(admin, phone);
+        var pending = await RegisterAsync(admin, NewPhone(), "529.982.247-25", "João");
         await AcceptAsync(admin, phone);
+        Assert.Equal("Accepted", (await PrivacyAsync(admin, accepted.PatientId))!.Status);
+        Assert.Equal("Pending", (await PrivacyAsync(admin, pending.PatientId))!.Status);
+
+        await QueryAsync(db => db.Database.ExecuteSqlAsync(
+            $"UPDATE PrivacyNotices SET Content = 'Texto trocado.' WHERE ClinicId = {admin.ClinicId}"));
+
+        var compromised = await PrivacyAsync(admin, accepted.PatientId);
+        Assert.Equal(("NoticeCompromised", "Accepted"), (compromised!.Status, compromised.LastRequest!.Status));
+        Assert.Equal("Acceptance", Assert.Single(compromised.History).Type);
+        var other = await PrivacyAsync(admin, pending.PatientId);
+        Assert.Equal("NoticeCompromised", other!.Status);
+        Assert.Empty(other.History);
+        Assert.Equal(HttpStatusCode.Conflict,
+            (await admin.Client.GetAsync($"/api/clinics/{admin.ClinicId}/privacy-pending")).StatusCode);
+        Assert.Equal(1, await QueryAsync(db => db.PrivacyAcceptances.CountAsync(a => a.ClinicId == admin.ClinicId)));
+
+        // Publicar de novo resolve: o paciente volta a ficar pendente, com o aceite antigo no histórico.
+        await PublishAsync(admin, "Aviso da clínica.");
+        var republished = await PrivacyAsync(admin, accepted.PatientId);
+        Assert.Equal("Pending", republished!.Status);
+        Assert.Single(republished.History);
+        Assert.Equal(2, (await PendingAsync(admin)).Count);
+    }
+
+    [SqlServerFact]
+    public async Task SharedPhone_ShouldHandOff_WithoutTouchingAnyPatient()
+    {
+        var admin = await factory.CreateClinicAsync();
+        await PublishAsync(admin, "Aviso da clínica.");
+        var phone = NewPhone();
+        var maria = await RegisterAsync(admin, phone);
+        var joao = await RegisterAsync(admin, phone, "529.982.247-25", "João");
+        factory.Model.Reply("Olá!");
+
+        Assert.EndsWith(PrivacyTexts.IdentityUnclearReply, await ChatAsync(admin, phone, "Oi"));
+        Assert.Equal(PrivacyTexts.IdentityHandoffReply, await ChatAsync(admin, phone, "Li e aceito"));
+
+        foreach (var patientId in new[] { maria.PatientId, joao.PatientId })
+        {
+            var privacy = await PrivacyAsync(admin, patientId);
+            Assert.Equal("Pending", privacy!.Status);
+            Assert.Null(privacy.LastRequest);
+            Assert.Empty(privacy.History);
+        }
+
+        var waiting = await admin.Client.GetStringAsync("/api/dev/conversations/human");
+        Assert.Contains("Confirmar de quem", waiting);
+    }
+
+    // Bancos que já rodaram a primeira migration desta funcionalidade guardavam só a última recusa.
+    [SqlServerFact]
+    public async Task Migration_ShouldMoveExistingRefusalToTheHistory()
+    {
+        using var old = new SqlServerApiFactory();
+        await old.Database.MigrateAsync("20261222151016_AddPrivacyNoticesAndAcceptances");
+        var clinic = new Clinic("Clínica", "+5511911110000", "Rua A, 100");
+        var contact = new Contact("+5511955554444");
+        var patient = new Patient("Maria", "Silva", "hmac", "cifrado");
+        patient.AssignToClinic(clinic.ClinicId);
+        var notice = new PrivacyNotice(clinic.ClinicId, 1, "Aviso.", Guid.NewGuid(), DateTime.UtcNow);
+        var (conversation, shown, refusal) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        var at = new DateTime(2026, 12, 22, 16, 0, 0);
+
+        await using (var db = old.Database.CreateContext())
+        {
+            db.AddRange(clinic, contact, patient, notice);
+            await db.SaveChangesAsync();
+            await db.Database.ExecuteSqlAsync($"""
+                INSERT INTO Conversations (ConversationId, ClinicId, ContactId, Status, CreatedAt, LastMessageAt, Version)
+                VALUES ({conversation}, {clinic.ClinicId}, {contact.ContactId}, 1, {at}, {at}, NEWID());
+                INSERT INTO ConversationMessages (MessageId, ConversationId, Sequence, Role, Content, CreatedAt)
+                VALUES ({shown}, {conversation}, 1, {MessageRole.Assistant}, 'Aviso.', {at}),
+                       ({refusal}, {conversation}, 2, {MessageRole.Patient}, N'Não aceito', {at});
+                INSERT INTO PrivacyConsentRequests (PrivacyConsentRequestId, ClinicId, PatientId, PrivacyNoticeId,
+                    DeclarantPatientId, ConversationId, NoticeMessageId, PromptMessageId, Status, PresentedAt, RefusedAt, RefusalMessageId)
+                VALUES (NEWID(), {clinic.ClinicId}, {patient.PatientId}, {notice.PrivacyNoticeId}, {patient.PatientId},
+                    {conversation}, {shown}, {shown}, {PrivacyRequestStatus.Refused}, {at}, {at}, {refusal});
+                """);
+        }
+
+        await old.Database.MigrateAsync();
+
+        await using var migrated = old.Database.CreateContext();
+        var moved = await migrated.PrivacyRefusals.SingleAsync();
+        Assert.Equal((patient.PatientId, patient.PatientId, PatientRelationship.Self, contact.ContactId, at),
+            (moved.PatientId, moved.DeclarantPatientId, moved.Relationship, moved.DeclarantContactId, moved.RefusedAt));
+        Assert.Equal((shown, refusal, "Não aceito", notice.ContentHash),
+            (moved.NoticeMessageId, moved.EvidenceMessageId, moved.EvidenceText, moved.NoticeContentHash));
+        Assert.Equal(PrivacyRequestStatus.Refused, (await migrated.PrivacyConsentRequests.SingleAsync()).Status);
+    }
+
+    // Apagar a conversa (a pedido ou pela retenção) não apaga a prova das respostas.
+    [SqlServerFact]
+    public async Task DeletingTheConversation_ShouldKeepTheEvidence()
+    {
+        var admin = await factory.CreateClinicAsync();
+        await PublishAsync(admin, "Aviso da clínica.");
+        var phone = NewPhone();
+        var patient = await RegisterAsync(admin, phone);
+        await RefuseAsync(admin, phone);
+        await ShowAgainAsync(admin, phone);
+        await AcceptAsync(admin, phone, present: false);
         var conversationId = await QueryAsync(db => db.Conversations
             .Where(c => c.ClinicId == admin.ClinicId).Select(c => c.ConversationId).SingleAsync());
 
@@ -414,6 +606,7 @@ public class PrivacyTests(PrivacyApiFactory factory) : IClassFixture<PrivacyApiF
             (await admin.Client.DeleteAsync($"/api/dev/conversations/{conversationId}")).StatusCode);
 
         var privacy = await PrivacyAsync(admin, patient.PatientId);
-        Assert.Equal(("Accepted", "Li e aceito"), (privacy!.Status, Assert.Single(privacy.History).EvidenceText));
+        Assert.Equal("Accepted", privacy!.Status);
+        Assert.Equal(["Não aceito", "Li e aceito"], privacy.History.Select(h => h.EvidenceText));
     }
 }
