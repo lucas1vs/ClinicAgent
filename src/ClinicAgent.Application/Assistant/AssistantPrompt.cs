@@ -115,20 +115,24 @@ public static partial class AssistantPrompt
 
     // Entre uma mensagem e outra o modelo não guarda as referências e tende a inventar uma ("pedro-123"). Por isso elas
     // vão de novo, mas só as que a conversa já pede:
-    // - paciente único: sem o nome;
-    // - vários pacientes: só os que já foram citados, pelo primeiro nome;
+    // - pacientes: o único do contato ou, se há vários, os já citados. O primeiro nome só vai se já apareceu na conversa;
     // - consultas: as reservas sem resposta e, se o paciente falou em cancelar ou remarcar, as outras ativas.
     // O resto só vem das ferramentas.
     private static void AppendReferences(StringBuilder prompt, Data data, ToolReferences references)
     {
+        var words = data.Conversation.SelectMany(m => PrivacyAnswerDetector.Normalize(m.Text).Split(' ')).ToHashSet();
+
         if (data.Patients.Count == 1)
         {
-            prompt.AppendLine($"Este contato só pode marcar para um paciente: {references.Of(data.Patients[0])}. Se o pedido for para outra pessoa, ela precisa de cadastro na clínica.");
+            // Sem o nome já citado, o modelo acha que "Maria" é outra pessoa e pergunta sem parar para quem é a consulta.
+            var patient = data.Patients[0];
+            var name = words.Contains(PrivacyAnswerDetector.Normalize(FirstName(patient))) ? $", {FirstName(patient)}" : "";
+            prompt.AppendLine($"Paciente desta conversa: {references.Of(patient)}{name}. As consultas são para essa pessoa: não pergunte para quem é. " +
+                              "Só se pedirem para alguém diferente, diga que falta o cadastro dessa outra pessoa na clínica.");
         }
         else if (data.Patients.Count > 1)
         {
             prompt.AppendLine($"Este contato pode marcar para {data.Patients.Count} pacientes. Para saber quem são, use ListarPacientes.");
-            var words = data.Conversation.SelectMany(m => PrivacyAnswerDetector.Normalize(m.Text).Split(' ')).ToHashSet();
 
             foreach (var sameName in data.Patients.GroupBy(p => PrivacyAnswerDetector.Normalize(FirstName(p))).Where(g => words.Contains(g.Key)))
             {
@@ -150,6 +154,9 @@ public static partial class AssistantPrompt
             else if (changing)
                 prompt.AppendLine($"Consulta confirmada: {description}.");
         }
+
+        if (data.Appointments.All(a => a.Status != nameof(AppointmentStatus.Pending)))
+            prompt.AppendLine("Nenhum horário está reservado esperando confirmação. Se o paciente já concordou com o serviço, o dia e o horário, chame MarcarConsulta: sem ela, nada fica reservado.");
     }
 
     private static string FirstName(PatientInfo patient) => patient.Name.Split(' ')[0];

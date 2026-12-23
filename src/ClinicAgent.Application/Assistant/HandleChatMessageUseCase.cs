@@ -250,7 +250,7 @@ public sealed class HandleChatMessageUseCase
         var guard = new ToolExecutionGuard(
             conversation, turn.MessageId, _executions, _conversations, _reconciler, _timeProvider,
             argument => references.DescribeOptionsAsync(argument, schedulingTools));
-        var options = new ChatOptions { Tools = CreateTools(schedulingTools, handoff, privacyTools, guard, references) };
+        var options = new ChatOptions { Tools = CreateTools(schedulingTools, handoff, privacyTools, guard, references, data.Appointments) };
 
         ChatResponse? response = null;
         Exception? modelError = null;
@@ -375,7 +375,7 @@ public sealed class HandleChatMessageUseCase
         var executions = await _executions.ListByPatientMessageAsync(patientMessageId);
 
         if (executions.Any(e => e.Status == ToolExecutionStatus.Succeeded) ||
-            !guard.LastArgumentsRejected && !await HasFalseClaimAsync(LastText(response), tools))
+            !guard.LastArgumentsRejected && !CalledToolNotOffered(response, options) && !await HasFalseClaimAsync(LastText(response), tools))
             return response;
 
         try
@@ -542,9 +542,10 @@ public sealed class HandleChatMessageUseCase
 
     private static List<AITool> CreateTools(
         SchedulingTools schedulingTools, HandoffTool handoff, PrivacyTools privacyTools, ToolExecutionGuard guard,
-        ToolReferences references)
+        ToolReferences references, IReadOnlyList<MyAppointmentInfo> active)
     {
         var tools = SchedulingToolNames
+            .Where(name => CanBeUsed(name, active))
             .Select(name => CreateFunction(schedulingTools, name))
             .Append(CreateFunction(handoff, nameof(HandoffTool.EncaminharParaClinica)))
             .Append(CreateFunction(privacyTools, nameof(PrivacyTools.ApresentarAvisoPrivacidade)))
@@ -552,6 +553,20 @@ public sealed class HandleChatMessageUseCase
 
         return tools.Select(tool => (AITool)new GuardedAIFunction(tool, guard, references)).ToList();
     }
+
+    // Só vai para o modelo a ferramenta que pode funcionar agora. Com todas à vista, ele tenta confirmar uma consulta que
+    // ainda não reservou, inventa a referência dela e não sai disso. Não é autorização: as regras seguem nos casos de uso.
+    private static bool CanBeUsed(string name, IReadOnlyList<MyAppointmentInfo> active) => name switch
+    {
+        nameof(SchedulingTools.ConfirmarConsultaAsync) => active.Any(a => a.Status == nameof(AppointmentStatus.Pending)),
+        nameof(SchedulingTools.RemarcarConsultaAsync) or nameof(SchedulingTools.CancelarConsultaAsync) => active.Count > 0,
+        _ => true
+    };
+
+    // O modelo pode chamar pelo nome uma ferramenta que não foi oferecida. Nada é executado.
+    private static bool CalledToolNotOffered(ChatResponse response, ChatOptions options) =>
+        response.Messages.SelectMany(m => m.Contents).OfType<FunctionCallContent>()
+            .Any(call => options.Tools!.All(tool => tool.Name != call.Name));
 
     private static AIFunction CreateFunction(object target, string method) =>
         AIFunctionFactory.Create(target.GetType().GetMethod(method, BindingFlags.Public | BindingFlags.Instance)!, target);

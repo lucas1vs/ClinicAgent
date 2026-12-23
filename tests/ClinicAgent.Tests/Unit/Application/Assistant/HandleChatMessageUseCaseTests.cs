@@ -132,7 +132,8 @@ public class HandleChatMessageUseCaseTests
     {
         await using var ctx = await AssistantTestContext.CreateAsync();
         var appointment = await ctx.Scheduling.BookAndConfirmAsync(SchedulingTestContext.Local(SchedulingTestContext.Tuesday, 10));
-        var intruder = await ctx.AddContactAsync();
+        // Com consulta própria, a ferramenta é oferecida: quem recusa é a verificação de dono, no caso de uso.
+        var (intruder, own) = await ctx.AddContactWithAppointmentAsync(SchedulingTestContext.Local(SchedulingTestContext.Tuesday, 14));
 
         ctx.Model
             .CallTool("CancelarConsulta", new() { ["appointmentId"] = appointment.AppointmentId.ToString() })
@@ -143,8 +144,31 @@ public class HandleChatMessageUseCaseTests
             new AssistantSession(ctx.Scheduling.Clinic.ClinicId, intruder.ContactId));
 
         Assert.Contains("\"success\":false", Json(Assert.Single(ctx.Model.ToolResultsInLastCall()).Result));
-        Assert.Equal(AppointmentStatus.Confirmed, Assert.Single(await ctx.AppointmentsAsync()).Status);
+        Assert.Equal([AppointmentStatus.Confirmed, AppointmentStatus.Confirmed], (await ctx.AppointmentsAsync()).Select(a => a.Status));
+        Assert.NotEqual(own.AppointmentId, appointment.AppointmentId);
         Assert.Equal(ToolExecutionStatus.Failed, Assert.Single(await ctx.ExecutionsAsync()).Status);
+    }
+
+    [Fact]
+    public async Task ToolNotOffered_CalledAnyway_ShouldDoNothing_AndGiveTheModelASecondChance()
+    {
+        await using var ctx = await AssistantTestContext.CreateAsync();
+        var appointment = await ctx.Scheduling.BookAndConfirmAsync(SchedulingTestContext.Local(SchedulingTestContext.Tuesday, 10));
+        var intruder = await ctx.AddContactAsync();
+
+        ctx.Model
+            .CallTool("CancelarConsulta", new() { ["appointmentId"] = appointment.AppointmentId.ToString() })
+            .Reply("Não encontrei.")
+            .Reply("Você não tem consulta marcada.");
+
+        var result = await ctx.SendAsync(
+            $"Cancele a consulta {appointment.AppointmentId}",
+            new AssistantSession(ctx.Scheduling.Clinic.ClinicId, intruder.ContactId));
+
+        Assert.Equal("Você não tem consulta marcada.", result.Reply);
+        Assert.Equal(HandleChatMessageUseCase.CorrectionMessage, ctx.Model.Calls[^1].Messages[^1].Text);
+        Assert.Equal(AppointmentStatus.Confirmed, Assert.Single(await ctx.AppointmentsAsync()).Status);
+        Assert.Empty(await ctx.ExecutionsAsync());
     }
 
     [Fact]
@@ -305,9 +329,31 @@ public class HandleChatMessageUseCaseTests
     }
 
     [Fact]
+    public async Task Model_ShouldOnlyReceiveTheToolsThatCanWorkNow()
+    {
+        await using var ctx = await AssistantTestContext.CreateAsync();
+        string[] Offered() => ctx.Model.Calls[^1].Options!.Tools!.Select(t => t.Name)
+            .Where(name => name is "MarcarConsulta" or "ConfirmarConsulta" or "RemarcarConsulta" or "CancelarConsulta").Order().ToArray();
+
+        ctx.Model.Reply("Olá!").Reply("Certo.").Reply("Certo.");
+
+        await ctx.SendAsync("Oi");
+        Assert.Equal(["MarcarConsulta"], Offered());
+
+        var appointment = await ctx.Scheduling.BookAsync(SchedulingTestContext.Local(SchedulingTestContext.Tuesday, 9));
+        await ctx.SendAsync("Tudo bem?");
+        Assert.Equal(["CancelarConsulta", "ConfirmarConsulta", "MarcarConsulta", "RemarcarConsulta"], Offered());
+
+        await ctx.Scheduling.Confirm.ExecuteAsync(appointment.AppointmentId, ctx.Scheduling.Contact.ContactId);
+        await ctx.SendAsync("E agora?");
+        Assert.Equal(["CancelarConsulta", "MarcarConsulta", "RemarcarConsulta"], Offered());
+    }
+
+    [Fact]
     public async Task Model_ShouldReceivePromptWithClinicAndLocalTime_AndAllTools()
     {
         await using var ctx = await AssistantTestContext.CreateAsync();
+        await ctx.Scheduling.BookAsync(SchedulingTestContext.Local(SchedulingTestContext.Tuesday, 9));
         ctx.Model.Reply("Olá!");
 
         await ctx.SendAsync("Oi");

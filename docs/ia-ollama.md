@@ -172,7 +172,7 @@ O job `ollama-tests` sobe o Ollama e o SQL Server, usa o modelo do `appsettings.
 
 - **Lentidão sem placa de vídeo.** Em 4 núcleos de servidor (2,3 GHz), uma resposta simples leva de 5 a 20 segundos, e uma que usa duas ou três ferramentas, de 30 a 90. A primeira depois de ligar passou de 2 minutos, porque carrega o modelo. Serve para demonstração e desenvolvimento.
 - **Uma conversa por vez.** Com `OLLAMA_NUM_PARALLEL=1`, pacientes simultâneos esperam na fila, e o tempo de espera conta no limite de 240 segundos.
-- **O modelo às vezes inventa ids** ("apto-12345"), principalmente quando o contato tem mais de um paciente. Também já disse que reservou sem reservar. O backend recusa, corrige a resposta e dá uma segunda chance ao modelo. Ainda assim, às vezes o paciente precisa confirmar de novo.
+- **O modelo às vezes inventa ids** ("apto-12345"), principalmente quando o contato tem mais de um paciente. Também já disse que reservou sem reservar. O backend só oferece as ferramentas que podem funcionar naquele momento, recusa o que for inválido, corrige a resposta e dá uma segunda chance ao modelo. Ainda assim, às vezes o paciente precisa confirmar de novo.
 - **Às vezes pede uma confirmação a mais**, repete a saudação ou comenta um "ID" com o paciente. O id em si nunca aparece.
 - **Marcar leva pelo menos duas mensagens do paciente:** o pedido e a confirmação depois da reserva. O backend exige isso.
 - **O histórico é a memória do modelo.** Ele vê só as últimas `Assistant:MaxHistoryMessages` mensagens.

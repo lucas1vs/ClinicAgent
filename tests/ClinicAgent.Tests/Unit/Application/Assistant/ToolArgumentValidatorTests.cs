@@ -20,7 +20,13 @@ public class ToolArgumentValidatorTests
     public async Task MalformedArgument_ShouldBeExplainedToTheModel_WithoutRecordOrHandoff(string tool, string argument, string? value)
     {
         await using var ctx = await AssistantTestContext.CreateAsync();
-        var arguments = tool == "MarcarConsulta" ? ctx.BookArguments() : [];
+        var booking = tool == "MarcarConsulta";
+
+        // Confirmar e cancelar só são oferecidos quando existe uma reserva.
+        if (!booking)
+            await ctx.Scheduling.BookAsync(SchedulingTestContext.Local(SchedulingTestContext.Tuesday, 9));
+
+        var arguments = booking ? ctx.BookArguments() : [];
         arguments[argument] = Json(value);
         ctx.Model.CallTool(tool, arguments).Reply("Pode me dizer de novo?");
 
@@ -31,7 +37,7 @@ public class ToolArgumentValidatorTests
         Assert.Contains("Nada foi feito", error);
         Assert.Equal(ConversationStatus.Assistant, result.Status);
         Assert.Empty(await ctx.ExecutionsAsync());
-        Assert.Empty(await ctx.AppointmentsAsync());
+        Assert.Equal(booking ? [] : [AppointmentStatus.Pending], (await ctx.AppointmentsAsync()).Select(a => a.Status));
     }
 
     [Fact]

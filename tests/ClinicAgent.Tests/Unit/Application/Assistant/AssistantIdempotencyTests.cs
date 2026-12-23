@@ -143,6 +143,7 @@ public class AssistantIdempotencyTests
 
         // O parâmetro que recebe a chave não aparece para o modelo.
         await using var ctx = await AssistantTestContext.CreateAsync();
+        await ctx.Scheduling.BookAsync(SchedulingTestContext.Local(SchedulingTestContext.Tuesday, 9));
         ctx.Model.Reply("Olá!");
         await ctx.SendAsync("Oi");
 

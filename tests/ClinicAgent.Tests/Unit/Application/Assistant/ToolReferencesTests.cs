@@ -63,14 +63,15 @@ public class ToolReferencesTests
     {
         await using var ctx = await AssistantTestContext.CreateAsync();
         await ctx.Scheduling.BookAndConfirmAsync(SchedulingTestContext.Local(SchedulingTestContext.Tuesday, 9));
-        var stranger = await ctx.AddContactAsync();
-        ctx.Model.CallTool("CancelarConsulta", new() { ["appointmentId"] = "consulta-1" }).Reply("Não encontrei.");
+        var (stranger, _) = await ctx.AddContactWithAppointmentAsync(SchedulingTestContext.Local(SchedulingTestContext.Tuesday, 14));
+        ctx.Model.CallTool("CancelarConsulta", new() { ["appointmentId"] = "consulta-2" }).Reply("Não encontrei.");
 
-        await ctx.SendAsync("Cancela a consulta 1", ctx.Session with { ContactId = stranger.ContactId });
+        await ctx.SendAsync("Cancela a consulta 2", ctx.Session with { ContactId = stranger.ContactId });
 
-        Assert.Contains("Não há nenhum disponível.", LastResult(ctx));
+        Assert.Contains("consulta-1 (Limpeza de pele, João Pereira, 2026-12-08T14:00", LastResult(ctx));
+        Assert.DoesNotContain("T09:00", LastResult(ctx));
         Assert.DoesNotContain("Maria", LastResult(ctx));
-        Assert.Equal(AppointmentStatus.Confirmed, Assert.Single(await ctx.AppointmentsAsync()).Status);
+        Assert.All(await ctx.AppointmentsAsync(), a => Assert.Equal(AppointmentStatus.Confirmed, a.Status));
     }
 
     [Fact]
@@ -149,7 +150,7 @@ public class ToolReferencesTests
         await ctx.SendAsync("Confirmo");
 
         var prompt = ctx.Model.Calls[2].Messages[0].Text;
-        Assert.Contains("um paciente: paciente-1.", prompt);
+        Assert.Contains("Paciente desta conversa: paciente-1. As consultas", prompt);
         Assert.Contains("consulta-1 (Limpeza de pele, 2026-12-08T09:00)", prompt);
         Assert.DoesNotContain(ctx.Scheduling.Patient.FirstName, prompt);
         Assert.Equal(AppointmentStatus.Confirmed, Assert.Single(await ctx.AppointmentsAsync()).Status);
@@ -207,5 +208,17 @@ public class ToolReferencesTests
 
         Assert.Equal(expected, ctx.Model.Calls[^1].Messages[0].Text
             .Contains("Consulta confirmada: consulta-1 (Limpeza de pele, 2026-12-08T09:00)."));
+    }
+
+    [Fact]
+    public async Task OnlyPatient_WhenAlreadyNamed_ShouldNotLookLikeAnotherPerson()
+    {
+        await using var ctx = await AssistantTestContext.CreateAsync();
+        var name = ctx.Scheduling.Patient.FirstName;
+        ctx.Model.Reply("Certo.");
+
+        await ctx.SendAsync($"Oi, aqui é {name}");
+
+        Assert.Contains($"Paciente desta conversa: paciente-1, {name}. As consultas", ctx.Model.Calls[0].Messages[0].Text);
     }
 }
