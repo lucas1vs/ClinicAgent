@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using ClinicAgent.Domain.Entities;
+using ClinicAgent.Domain.Enums;
 
 namespace ClinicAgent.Application.Assistant;
 
@@ -15,12 +16,17 @@ public static class AssistantPrompt
 
     private const int MaxDateMentions = 5;
 
-    // services e professionals: catálogo da clínica já com as referências que as ferramentas aceitam. Assim o modelo não
-    // gasta chamadas para descobrir ids. Pacientes e consultas não entram aqui: só vêm das ferramentas, quando preciso.
-    public static string Build(
-        Clinic clinic, DateTime nowUtc,
-        IReadOnlyList<ServiceInfo> services, IReadOnlyList<ProfessionalInfo> professionals, ToolReferences references,
-        IEnumerable<(string Text, DateTime SentAtUtc)> patientMessages)
+    // O que o modelo recebe já trazido do banco, com as referências que as ferramentas aceitam: assim ele não gasta
+    // chamadas para descobrir ids nem inventa um. Nomes de pacientes e consultas já confirmadas não entram aqui: só vêm
+    // das ferramentas, quando o pedido precisa deles.
+    public sealed record Data(
+        IReadOnlyList<ServiceInfo> Services,
+        IReadOnlyList<ProfessionalInfo> Professionals,
+        IReadOnlyList<PatientInfo> Patients,
+        IReadOnlyList<MyAppointmentInfo> Appointments,
+        IReadOnlyList<(string Text, DateTime SentAtUtc)> PatientMessages);
+
+    public static string Build(Clinic clinic, DateTime nowUtc, Data data, ToolReferences references)
     {
         var timeZone = TimeZoneInfo.FindSystemTimeZoneById(clinic.TimeZoneId);
         var now = ToLocal(nowUtc, timeZone);
@@ -62,12 +68,12 @@ public static class AssistantPrompt
 
         prompt.AppendLine("- Serviços:");
 
-        foreach (var service in services)
+        foreach (var service in data.Services)
             prompt.AppendLine($"  {references.Of(service)}: {service.Name}, {service.DurationMinutes} minutos, {service.Price.ToString("C", PtBr)}");
 
         prompt.AppendLine("- Profissionais:");
 
-        foreach (var professional in professionals)
+        foreach (var professional in data.Professionals)
             prompt.AppendLine($"  {references.Of(professional)}: {professional.Name}, {professional.Specialty}");
 
         // No fim de propósito: o Ollama reaproveita o que já processou até o primeiro trecho diferente, e a hora muda a
@@ -84,7 +90,7 @@ public static class AssistantPrompt
             prompt.AppendLine($"- {label}{day.ToString("dddd, dd/MM/yyyy", PtBr)}: {day:yyyy-MM-dd}");
         }
 
-        var mentions = patientMessages
+        var mentions = data.PatientMessages
             .SelectMany(m => DateMentions.Describe(m.Text, DateOnly.FromDateTime(ToLocal(m.SentAtUtc, timeZone))))
             .Distinct()
             .TakeLast(MaxDateMentions)
@@ -97,6 +103,14 @@ public static class AssistantPrompt
             foreach (var mention in mentions)
                 prompt.AppendLine($"- {mention}");
         }
+
+        if (data.Patients.Count == 1)
+            prompt.AppendLine($"Este contato só pode marcar para um paciente: {references.Of(data.Patients[0])}. Se o pedido for para outra pessoa, ela precisa de cadastro na clínica.");
+        else if (data.Patients.Count > 1)
+            prompt.AppendLine($"Este contato pode marcar para {data.Patients.Count} pacientes: veja quem são com ListarPacientes.");
+
+        foreach (var pending in data.Appointments.Where(a => a.Status == nameof(AppointmentStatus.Pending)))
+            prompt.AppendLine($"Reserva esperando a resposta do paciente: {references.Of(pending)} ({pending.ServiceName}, {pending.Start}). Se ele confirmar, chame ConfirmarConsulta com ela; não marque de novo.");
 
         return prompt.ToString();
     }

@@ -32,6 +32,10 @@ public sealed partial class ToolReferences
 
     public string Of(ProfessionalInfo professional) => Reference(Prefixes["professionalId"], professional.ProfessionalId);
 
+    public string Of(PatientInfo patient) => Reference(Prefixes["patientId"], patient.PatientId);
+
+    public string Of(MyAppointmentInfo appointment) => Reference(Prefixes["appointmentId"], appointment.AppointmentId);
+
     // As referências que valem para um argumento, com o que cada uma é. Entram no erro de um id inventado: o modelo não
     // guarda ids de uma mensagem para a outra e costuma inventar um. Só o que é deste contato e desta clínica.
     public async Task<string?> DescribeOptionsAsync(string argument, SchedulingTools tools)
@@ -40,10 +44,9 @@ public sealed partial class ToolReferences
         {
             "serviceId" => (await tools.ListarServicosAsync()).Data?.Select(s => $"{Of(s)} ({s.Name})"),
             "professionalId" => (await tools.ListarProfissionaisAsync()).Data?.Select(p => $"{Of(p)} ({p.Name})"),
-            "patientId" => (await tools.ListarPacientesAsync()).Data?.Select(p =>
-                $"{Reference(Prefixes["patientId"], p.PatientId)} ({p.Name})"),
+            "patientId" => (await tools.ListarPacientesAsync()).Data?.Select(p => $"{Of(p)} ({p.Name})"),
             "appointmentId" => (await tools.ListarMinhasConsultasAsync()).Data?.Select(a =>
-                $"{Reference(Prefixes["appointmentId"], a.AppointmentId)} ({a.ServiceName}, {a.PatientName}, {a.Start}, {a.Status})"),
+                $"{Of(a)} ({a.ServiceName}, {a.PatientName}, {a.Start}, {a.Status})"),
             _ => null
         };
 

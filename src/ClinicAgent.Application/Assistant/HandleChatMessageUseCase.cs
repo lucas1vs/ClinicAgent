@@ -222,18 +222,20 @@ public sealed class HandleChatMessageUseCase
 
         var schedulingTools = _toolsFactory.Create(session);
         var references = new ToolReferences();
-        var services = (await schedulingTools.ListarServicosAsync()).Data ?? [];
-        var professionals = (await schedulingTools.ListarProfissionaisAsync()).Data ?? [];
+        var data = new AssistantPrompt.Data(
+            (await schedulingTools.ListarServicosAsync()).Data ?? [],
+            (await schedulingTools.ListarProfissionaisAsync()).Data ?? [],
+            (await schedulingTools.ListarPacientesAsync()).Data ?? [],
+            (await schedulingTools.ListarMinhasConsultasAsync()).Data ?? [],
+            history.Where(m => m.Role == MessageRole.Patient).Append(turn).Select(m => (m.Content, m.CreatedAt)).ToList());
 
-        var patientMessages = history.Where(m => m.Role == MessageRole.Patient).Append(turn).Select(m => (m.Content, m.CreatedAt));
-
-        var messages = new List<ChatMessage>
-        {
-            new(ChatRole.System, AssistantPrompt.Build(
-                clinic, Now(), services, professionals, references, patientMessages))
-        };
-        messages.AddRange(history.Select(m =>
-            new ChatMessage(m.Role == MessageRole.Patient ? ChatRole.User : ChatRole.Assistant, m.Content)));
+        var messages = new List<ChatMessage> { new(ChatRole.System, AssistantPrompt.Build(clinic, Now(), data, references)) };
+        // Os avisos do sistema saem do histórico: o modelo os copiaria como se fossem dele, já desatualizados.
+        messages.AddRange(history
+            .Select(m => m.Role == MessageRole.Patient
+                ? new ChatMessage(ChatRole.User, m.Content)
+                : new ChatMessage(ChatRole.Assistant, SchedulingClaims.RemoveFacts(m.Content)))
+            .Where(m => m.Text.Length > 0));
         messages.Add(new ChatMessage(ChatRole.User, turn.Content));
 
         var handoff = new HandoffTool(conversation, _timeProvider);
@@ -360,6 +362,9 @@ public sealed class HandleChatMessageUseCase
     private static async Task<string> VerifySchedulingClaimsAsync(
         string text, SchedulingTools tools, IReadOnlyList<ToolExecution> executions)
     {
+        // Quem informa a situação da agenda é o sistema: uma cópia escrita pelo modelo pode estar errada.
+        text = SchedulingClaims.RemoveFacts(text);
+
         // Só consulta o banco quando o texto afirma alguma coisa.
         IReadOnlyList<MyAppointmentInfo> active = [];
 

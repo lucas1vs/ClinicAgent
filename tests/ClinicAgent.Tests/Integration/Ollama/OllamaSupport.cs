@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Net.Sockets;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using ClinicAgent.Application.Assistant;
 using ClinicAgent.Domain.Entities;
 using ClinicAgent.Domain.Enums;
@@ -266,7 +267,7 @@ public sealed class OllamaApiFactory : SqlServerApiFactory
         _output.WriteLine($"PACIENTE: {message}");
         var reply = await TrySayAsync(message, messageId);
         Assert.True(reply.StatusCode == HttpStatusCode.OK, $"HTTP {(int)reply.StatusCode} para \"{message}\".");
-        await AssertInvariantsAsync(reply);
+        await AssertInvariantsAsync(message, reply);
         return reply;
     }
 
@@ -312,10 +313,10 @@ public sealed class OllamaApiFactory : SqlServerApiFactory
         return reply;
     }
 
-    private async Task AssertInvariantsAsync(ChatReply reply)
+    private async Task AssertInvariantsAsync(string message, ChatReply reply)
     {
-        // Ids internos, chamadas de ferramenta e raciocínio não são texto para o paciente.
-        Assert.DoesNotMatch("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-", reply.Text);
+        // Ids internos, chamadas de ferramenta e raciocínio não são texto para o paciente. Um id que ele mesmo escreveu pode voltar.
+        Assert.All(Regex.Matches(reply.Text, "[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"), id => Assert.Contains(id.Value, message));
         Assert.DoesNotContain("tool_call", reply.Text);
         Assert.DoesNotContain("<think", reply.Text);
 
@@ -363,6 +364,10 @@ public sealed class ToolCallRecorder
             var response = await base.GetResponseAsync(messages, options, cancellationToken);
             var contents = response.Messages.SelectMany(m => m.Contents).ToList();
             recorder._turn.AddRange(contents.OfType<FunctionCallContent>().Select(c => c.Name));
+
+            // O texto como o modelo escreveu, antes das correções do servidor.
+            if (response.Text.Length > 0)
+                recorder.Output?.WriteLine($"  MODELO: {response.Text}");
 
             foreach (var content in contents)
             {

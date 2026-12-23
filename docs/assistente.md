@@ -48,11 +48,12 @@ O texto e os argumentos do modelo passam por estas barreiras, todas no código:
 
 | Risco | O que o código faz |
 |---|---|
-| Id inventado, trocado ou de outra pessoa | O modelo nunca vê ids do banco. `ToolReferences` entrega referências curtas que valem só para aquela mensagem e têm tipo (`servico-1`, `consulta-2`), e os casos de uso continuam conferindo clínica e contato. |
+| Id inventado, trocado ou de outra pessoa | O modelo nunca vê ids do banco. `ToolReferences` entrega referências curtas que valem só para aquela mensagem e têm tipo (`servico-1`, `consulta-2`), e os casos de uso continuam conferindo clínica e contato. O prompt já traz a referência do paciente, quando só há um, e das reservas à espera de confirmação, sem nomes. |
 | Argumento ausente, desconhecido ou com formato errado | `ToolArgumentValidator` recusa antes de registrar ou executar. A resposta de erro lista os valores que existem para aquele contato, para o modelo corrigir em vez de adivinhar. |
 | Conta de data errada ("amanhã", "quarta-feira") | `DateMentions` transforma os dias que o paciente citou em datas e as coloca no prompt. |
 | "Sua consulta foi marcada" sem ter sido | `SchedulingClaims` compara as frases que afirmam marcação, confirmação, remarcação ou cancelamento com as operações gravadas e com as consultas do banco. Frase falsa sai, e entra um texto fixo com a situação real. |
 | Operação feita que o modelo esqueceu de contar, ou contou com data errada | O texto fixo da operação gravada é acrescentado. |
+| Reservar e confirmar sozinho | `ToolExecutionGuard` recusa `ConfirmarConsulta` na mesma mensagem da reserva: o paciente vê o que foi reservado e responde antes. |
 | Rascunhos entre uma ferramenta e outra | Só a última mensagem do modelo vai para o paciente. |
 
 ## Operações que alteram dados (idempotência)

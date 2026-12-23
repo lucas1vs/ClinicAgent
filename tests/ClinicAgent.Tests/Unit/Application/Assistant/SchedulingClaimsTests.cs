@@ -141,4 +141,34 @@ public class SchedulingClaimsTests
         Assert.Equal("Sua consulta está confirmada para terça às 9h.", (await ctx.SendAsync("Confirmo")).Reply);
         Assert.Equal(AppointmentStatus.Confirmed, Assert.Single(await ctx.AppointmentsAsync()).Status);
     }
+
+    [Fact]
+    public async Task TwoOperationsOfTheSameKind_ShouldBothBeTold()
+    {
+        await using var ctx = await AssistantTestContext.CreateAsync();
+        ctx.Model.CallTool("MarcarConsulta", ctx.BookArguments())
+            .CallTool("MarcarConsulta", ctx.BookArguments(11))
+            .Reply("Reservei terça às 9h.");
+
+        var result = await ctx.SendAsync("Pode marcar");
+
+        Assert.Contains("Reservei o horário de 08/12/2026 às 09:00.", result.Reply);
+        Assert.Contains("Reservei o horário de 08/12/2026 às 11:00.", result.Reply);
+        Assert.Equal(2, (await ctx.AppointmentsAsync()).Count);
+    }
+
+    [Fact]
+    public async Task SystemFacts_ShouldNotGoBackToTheModel_NorBeCopiedByIt()
+    {
+        await using var ctx = await AssistantTestContext.CreateAsync();
+        ctx.Model.Reply("Sua consulta foi confirmada. Quer mais alguma coisa?");
+        Assert.Contains(SchedulingClaims.NoAppointments, (await ctx.SendAsync("Oi")).Reply);
+
+        ctx.Model.CallTool("MarcarConsulta", ctx.BookArguments())
+            .Reply($"Reservei terça às 9h. {SchedulingClaims.NothingDone} {SchedulingClaims.NoAppointments}");
+        var booked = await ctx.SendAsync("Pode marcar");
+
+        Assert.Equal("Quer mais alguma coisa?", ctx.Model.Calls[1].Messages[2].Text);
+        Assert.Equal("Reservei terça às 9h.", booked.Reply);
+    }
 }

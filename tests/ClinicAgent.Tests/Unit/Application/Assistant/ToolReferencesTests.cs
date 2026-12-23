@@ -137,4 +137,26 @@ public class ToolReferencesTests
         await ctx.SendAsync("Isso mesmo");
         Assert.Contains($"- {expected}", ctx.Model.Calls[1].Messages[0].Text);
     }
+
+    [Fact]
+    public async Task Prompt_ShouldBringTheReferencesTheModelNeeds_WithoutPatientNames()
+    {
+        await using var ctx = await AssistantTestContext.CreateAsync();
+        ctx.Model.CallTool("MarcarConsulta", ctx.BookArguments()).Reply("Reservei terça às 9h. Confirma?");
+        await ctx.SendAsync("Pode marcar");
+        ctx.Model.CallTool("ConfirmarConsulta", new() { ["appointmentId"] = "consulta-1" }).Reply("Certo.");
+
+        await ctx.SendAsync("Confirmo");
+
+        var prompt = ctx.Model.Calls[2].Messages[0].Text;
+        Assert.Contains("um paciente: paciente-1.", prompt);
+        Assert.Contains("consulta-1 (Limpeza de pele, 2026-12-08T09:00)", prompt);
+        Assert.DoesNotContain(ctx.Scheduling.Patient.FirstName, prompt);
+        Assert.Equal(AppointmentStatus.Confirmed, Assert.Single(await ctx.AppointmentsAsync()).Status);
+
+        // Confirmada, deixa de ir para o modelo.
+        ctx.Model.Reply("Certo.");
+        await ctx.SendAsync("Obrigada");
+        Assert.DoesNotContain("consulta-1", ctx.Model.Calls[^1].Messages[0].Text);
+    }
 }

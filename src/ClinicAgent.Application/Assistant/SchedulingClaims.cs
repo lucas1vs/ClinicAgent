@@ -16,6 +16,8 @@ public static partial class SchedulingClaims
     public const string HoldReminder = "A reserva vale por 30 minutos: responda \"confirmo\" para confirmar.";
     public const string NoAppointments = "Você não tem consultas ativas no momento.";
 
+    private const string ActiveAppointments = "Suas consultas ativas:";
+
     private const int MaxListedAppointments = 5;
 
     private static readonly IReadOnlySet<string> SchedulingOperations = new HashSet<string>(StringComparer.Ordinal)
@@ -32,6 +34,10 @@ public static partial class SchedulingClaims
         Rescheduled = 4,
         Cancelled = 8
     }
+
+    private static readonly Regex FactsPattern = new(
+        $@"{Regex.Escape(NothingDone)}|{Regex.Escape(NoAppointments)}|{Regex.Escape(ActiveAppointments)}(\s*\n- [^\n]*)*",
+        RegexOptions.Compiled);
 
     [GeneratedRegex(@"[^.!?\n]+[.!?\n]*")]
     private static partial Regex SentencePattern();
@@ -78,6 +84,9 @@ public static partial class SchedulingClaims
     public static bool HasClaim(string text) =>
         SentencePattern().Matches(text).Any(sentence => Read(sentence.Value) != Claim.None);
 
+    // Tira o texto de Facts.
+    public static string RemoveFacts(string text) => FactsPattern.Replace(text, "").Trim();
+
     // executions: operações desta mensagem. active: consultas ativas do contato, lidas agora do banco.
     public static string Verify(
         string text, IReadOnlyList<ToolExecution> executions, IReadOnlyList<MyAppointmentInfo> active)
@@ -105,8 +114,13 @@ public static partial class SchedulingClaims
             removed = true;
         }
 
-        // Uma operação concluída que o texto não contou, ou contou errado, é contada pelo sistema.
-        var untold = succeeded.Where(e => (stated & ClaimOf(e.ToolName)) == 0).ToList();
+        // Uma operação concluída que o texto não contou, ou contou errado, é contada pelo sistema. Com duas do mesmo tipo
+        // na mesma mensagem não dá para saber qual o texto contou: o sistema conta as duas.
+        var untold = succeeded
+            .GroupBy(e => ClaimOf(e.ToolName))
+            .Where(operations => (stated & operations.Key) == 0 || operations.Count() > 1)
+            .SelectMany(operations => operations)
+            .ToList();
 
         if (untold.Count > 0)
             return Join(string.Join("\n", RecoveryReply.Describe(untold)), text);
@@ -129,7 +143,7 @@ public static partial class SchedulingClaims
             $"- {a.ServiceName}, {FormatStart(a.Start)}: " +
             (IsConfirmed(a) ? "confirmada." : "reservada, falta confirmar. Responda \"confirmo\" para confirmar."));
 
-        return $"{NothingDone} Suas consultas ativas:\n{string.Join("\n", lines)}";
+        return $"{NothingDone} {ActiveAppointments}\n{string.Join("\n", lines)}";
     }
 
     private static Claim Read(string sentence)
