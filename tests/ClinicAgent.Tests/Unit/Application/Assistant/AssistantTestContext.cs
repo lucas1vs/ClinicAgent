@@ -109,6 +109,25 @@ public sealed class AssistantTestContext : IAsyncDisposable
         return contact;
     }
 
+    // Outro contato, com paciente e consulta confirmada próprios: as ferramentas de cancelar e remarcar valem para ele.
+    public async Task<(Contact Contact, Appointment Appointment)> AddContactWithAppointmentAsync(DateTime startUtc)
+    {
+        var contact = await AddContactAsync();
+        var patient = new Patient("João", "Pereira", "hmac-joao", "encrypted");
+        patient.AssignToClinic(Scheduling.Clinic.ClinicId);
+        patient.SetEmail("joao@email.com");
+        patient.MarkEmailAsVerified();
+
+        var authorization = new PatientContactAuthorization(patient.PatientId, contact.ContactId, null);
+        authorization.Accept();
+        Scheduling.Context.AddRange(patient, authorization);
+        await Scheduling.Context.SaveChangesAsync();
+
+        var appointment = await Scheduling.Book.ExecuteAsync(new BookAppointmentCommand(
+            patient.PatientId, contact.ContactId, Scheduling.Professional.ProfessionalId, Scheduling.Service.ServiceId, startUtc));
+        return (contact, await Scheduling.Confirm.ExecuteAsync(appointment.AppointmentId, contact.ContactId));
+    }
+
     public Dictionary<string, object?> BookArguments(int hour = 9) => new()
     {
         ["patientId"] = Scheduling.Patient.PatientId.ToString(),
@@ -135,6 +154,14 @@ public sealed class ScriptedChatClient : IChatClient
 
     public ScriptedChatClient CallTool(string name, Dictionary<string, object?>? arguments = null) =>
         CallTools((name, arguments));
+
+    // Texto e chamada de ferramenta na mesma mensagem, como os modelos reais fazem.
+    public ScriptedChatClient CallToolSaying(string text, string name)
+    {
+        _steps.Enqueue(_ => Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant,
+            [new TextContent(text), new FunctionCallContent(Guid.NewGuid().ToString("N"), name, new Dictionary<string, object?>())]))));
+        return this;
+    }
 
     // Várias chamadas de ferramenta na mesma resposta do modelo.
     public ScriptedChatClient CallTools(params (string Name, Dictionary<string, object?>? Arguments)[] calls)

@@ -2,7 +2,7 @@
 
 Automação do agendamento e do gerenciamento de consultas em clínicas e consultórios, pelo WhatsApp, usando inteligência artificial.
 
-> 🚧 **Projeto em desenvolvimento.** O backend de agendamento está pronto e testado: regras da agenda, cadastro de pacientes com confirmação de e-mail e integração com o Google Agenda. O agente conversacional (IA local com Ollama) já funciona por uma rota de demonstração, só em ambiente de desenvolvimento. A interface de chat e o WhatsApp ainda não existem; o WhatsApp entra quando houver uma clínica contratante.
+> 🚧 **Projeto em desenvolvimento.** O backend de agendamento está pronto e testado: regras da agenda, cadastro de pacientes com confirmação de e-mail e integração com o Google Agenda. O agente conversacional usa um modelo de IA local, pelo Ollama, e já funciona por uma rota de demonstração, só em ambiente de desenvolvimento. A interface de chat e o WhatsApp ainda não existem; o WhatsApp entra quando houver uma clínica contratante.
 
 ## Ideia do projeto
 
@@ -19,7 +19,7 @@ Essa separação é proposital: a IA entende a linguagem, e as regras ficam em c
 
 | Pronto | Em construção | Roadmap |
 |--------|---------------|---------|
-| Regras de agendamento: reserva de 30 min, confirmação, remarcação, cancelamento, antecedência mínima de 5 h, máxima de 30 dias, prazo de 4 h para alterar, 2 remarcações por dia | Agente conversacional com IA local (Ollama, via Microsoft.Extensions.AI): funciona pela rota de demonstração `POST /api/dev/chat`, só em Development | Interface de chat para demonstração |
+| Regras de agendamento: reserva de 30 min, confirmação, remarcação, cancelamento, antecedência mínima de 5 h, máxima de 30 dias, prazo de 4 h para alterar, 2 remarcações por dia | Agente conversacional com IA local (Ollama, o provedor principal desta versão): funciona pela rota de demonstração `POST /api/dev/chat`, só em Development | Interface de chat para demonstração |
 | Bloqueios de agenda pela clínica, com cancelamento das consultas do período | | Notificação à clínica quando a conversa é encaminhada |
 | Cadastro de paciente com confirmação de e-mail (OTP), dependentes menores, autorização de contatos | | Envio real de lembretes e avisos ao paciente (hoje vão para o log) |
 | CPF protegido (HMAC para busca, AES-GCM para guardar) | | Integração com o WhatsApp (Meta), quando houver clínica contratante |
@@ -28,7 +28,7 @@ Essa separação é proposital: a IA entende a linguagem, e as regras ficam em c
 | Histórico de conversas no SQL Server, com operações idempotentes e passagem para atendimento humano | | |
 | Login da equipe (JWT com renovação e revogação), papéis de administrador e recepcionista e isolamento dos dados por clínica | | |
 | Aviso de privacidade por clínica, versionado, com o aceite dado pelo próprio paciente (ou pelo responsável legal) na conversa e consulta de pendências pela equipe | | |
-| Docker Compose (API + SQL Server; Ollama opcional) e 577 testes automatizados (1 depende do Ollama e 26 de um SQL Server real; os 26 rodam no CI) | | |
+| Docker Compose (API + SQL Server + Ollama) e 672 testes automatizados (19 conversam com o modelo real e 26 usam um SQL Server real; todos rodam no CI) | | |
 
 ## Destaques técnicos
 
@@ -38,12 +38,14 @@ Essa separação é proposital: a IA entende a linguagem, e as regras ficam em c
 - **Dados sensíveis.** CPF guardado com AES-GCM e buscado por HMAC; código de verificação do e-mail com validade, limite de tentativas e de reenvios; acesso de cada profissional ao Google Agenda guardado criptografado.
 - **Isolamento entre clínicas.** A clínica ativa vem só do token, e um filtro global no EF Core aplica essa clínica a todas as consultas. Um id de outra clínica, na URL ou no corpo, responde 404 como se não existisse. Toda rota exige login por padrão, e logout, desativação e troca de papel valem na hora. Detalhes em [`docs/autenticacao.md`](docs/autenticacao.md).
 - **Ferramentas para a IA (tool calling).** `Application/Assistant/SchedulingTools` expõe as ações de agendamento como métodos com descrição para o LLM. Cada ferramenta só chama um caso de uso existente; a identidade de quem conversa (`AssistantSession`, com clínica e contato) vem do servidor, nunca do LLM, e os ids que o LLM envia são conferidos contra a clínica da sessão.
+- **IA local com modelo escolhido por teste.** O Ollama roda junto com o sistema: nenhuma mensagem de paciente sai para um provedor externo, e não há chave de API. O modelo foi escolhido comparando candidatos nas mesmas conversas em português, conferindo o que ficou gravado no banco. Trocar de modelo é mudar uma configuração. Detalhes em [`docs/ia-ollama.md`](docs/ia-ollama.md).
+- **O modelo não é confiável por definição.** Ele só vê referências curtas no lugar dos ids do banco, os argumentos são validados antes de qualquer execução, e uma frase como "sua consulta foi marcada" só chega ao paciente se a operação estiver gravada.
 - **Agente com histórico persistente.** `HandleChatMessageUseCase` monta o contexto (prompt + últimas mensagens do SQL Server), oferece as ferramentas via `ChatOptions.Tools` e deixa o loop de tool calling com o `FunctionInvokingChatClient`. Cada mensagem é um turno com controle de concorrência; o mesmo `messageId` não é processado duas vezes.
 - **Operações idempotentes.** Marcar, confirmar, remarcar e cancelar ganham um registro `Started` antes de executar, com chave de idempotência única. Se o resultado ficar desconhecido (queda no meio), o código verifica o estado real no banco em vez de repetir; o evento do Google Agenda tem id derivado da consulta. Detalhes em [`docs/assistente.md`](docs/assistente.md).
 - **Segurança no código, não só no prompt.** CPF, e-mail e telefone são removidos antes de gravar e antes do modelo; pedidos de atendente, urgências, reclamações e exclusão de dados vão para a clínica sem passar pelo modelo; com a conversa na clínica, nenhuma ferramenta roda.
 - **Aceite de privacidade com evidência.** Cada clínica publica versões imutáveis do próprio aviso, com hash. O aceite só nasce de uma mensagem explícita do paciente depois de o texto oficial ter sido mostrado: a IA conduz a conversa, o código decide se a frase vale e grava quem respondeu, por quem, qual versão, quando e em que mensagem. Nenhuma rota da equipe registra aceite. Detalhes em [`docs/regras-de-negocio.md`](docs/regras-de-negocio.md#12-privacidade-lgpd).
 - **Testes.** Domínio, casos de uso, infraestrutura (persistência com SQLite em memória) e integração da API com `WebApplicationFactory`. Concorrência, migrations e o registro do aceite de privacidade são testados em SQL Server real.
-- **CI.** O GitHub Actions compila e roda todos esses testes, com SQL Server, a cada PR.
+- **CI.** O GitHub Actions compila e roda todos esses testes a cada PR, com SQL Server. Um job separado sobe o Ollama e roda conversas com o modelo real.
 
 ## Autorização de contatos vinculados ao paciente
 
@@ -68,6 +70,7 @@ Qualquer transição fora dessas regras lança `InvalidOperationException`, e as
 ## Tecnologias
 
 - C# e .NET 10 (LTS), ASP.NET Core (Web API, Swagger)
+- Ollama (IA local), Microsoft.Extensions.AI e OllamaSharp
 - Entity Framework Core com SQL Server (migrations)
 - ASP.NET Core Identity e JWT Bearer
 - FluentValidation
@@ -85,11 +88,11 @@ ClinicAgent/
 ├── src/
 │   ├── ClinicAgent.Domain/          Entidades, enums, value objects e políticas da agenda
 │   ├── ClinicAgent.Application/     Casos de uso, abstrações, validadores e ferramentas do assistente
-│   ├── ClinicAgent.Infrastructure/  Persistência (EF Core), Google Agenda, e-mail, segurança e rotinas
+│   ├── ClinicAgent.Infrastructure/  Persistência (EF Core), IA (Ollama), Google Agenda, e-mail, segurança e rotinas
 │   └── ClinicAgent.API/             Endpoints, configuração e injeção de dependência
 ├── tests/
 │   └── ClinicAgent.Tests/           Testes automatizados (xUnit)
-├── docs/                        regras-de-negocio.md, assistente.md e autenticacao.md
+├── docs/                        regras-de-negocio.md, assistente.md, ia-ollama.md e autenticacao.md
 ├── docker-compose.yml
 └── ClinicAgent.sln
 ```
@@ -98,9 +101,9 @@ ClinicAgent/
 |---------|------------------|
 | `ClinicAgent.Domain` | `Entities/`, `Enums/`, `ValueObjects/` (CPF) e `Policies/` (regras da agenda). As regras de transição de estado ficam dentro das entidades. |
 | `ClinicAgent.Application` | `UseCases/<Funcionalidade>`, `Validators/`, `Services/Scheduling` (disponibilidade), `Abstractions/Persistence` (repositórios), `Abstractions/Services` (agenda, e-mail, CPF, notificações), `Abstractions/Security` (usuário e clínica ativos) e `Assistant/` (agente, ferramentas, idempotência e dados pessoais). |
-| `ClinicAgent.Infrastructure` | `Persistence/` (contexto, configurações, migrations e repositórios), `Services/Calendar`, `Services/Email`, `Services/Security`, `Services/Notifications`, `Identity/` (usuários, senhas e tokens) e `BackgroundJobs/`. |
+| `ClinicAgent.Infrastructure` | `Persistence/` (contexto, configurações, migrations e repositórios), `Services/Ai` (Ollama), `Services/Calendar`, `Services/Email`, `Services/Security`, `Services/Notifications`, `Identity/` (usuários, senhas e tokens) e `BackgroundJobs/`. |
 | `ClinicAgent.API` | `Controllers/`, `DTOs/<Funcionalidade>`, `Security/` (políticas, contexto autenticado e filtro por clínica), tratamento de erros e `Program.cs`. |
-| `ClinicAgent.Tests` | `Unit/Domain`, `Unit/Application`, `Unit/Infrastructure` (SQLite em memória), `Integration/Api` e `Integration/SqlServer`. |
+| `ClinicAgent.Tests` | `Unit/Domain`, `Unit/Application`, `Unit/Infrastructure` (SQLite em memória), `Integration/Api`, `Integration/SqlServer` e `Integration/Ollama` (modelo real). |
 
 ### Entidades principais
 
@@ -113,6 +116,7 @@ ClinicAgent/
 - **O aceite de privacidade só pode ser dado pelo chat de demonstração**, porque ainda não há WhatsApp. Até lá, pacientes reais ficam pendentes, o que não impede marcar. Dois adultos cadastrados com o mesmo telefone também ficam pendentes, porque não dá para saber quem respondeu: o paciente é avisado, e a equipe assume se ele responder. Veja [`docs/assistente.md`](docs/assistente.md#limitações-conhecidas).
 - **Lembretes e avisos ao paciente ainda não são enviados:** a rotina gera o lembrete e o registra no log, até existir um canal (WhatsApp).
 - **O agente só roda pela rota de demonstração** (`/api/dev/chat`, só em Development, sempre com o contato de demonstração da configuração). Não há rota de chat para o paciente até existir um canal que comprove quem ele é (WhatsApp).
+- **A IA local é lenta sem placa de vídeo**, e um modelo pequeno às vezes não conclui o pedido na primeira tentativa. Veja os tempos e os erros observados em [`docs/ia-ollama.md`](docs/ia-ollama.md#limitações-conhecidas).
 - **Encaminhamento para a clínica sem aviso:** a conversa muda de estado, mas ninguém é notificado; a equipe vê pela rota `/api/dev/conversations/human`.
 - Outras limitações do agente (filtro de dados pessoais por padrões, orientação de saúde não auditada no texto do modelo, evento órfão no Google) estão em [`docs/assistente.md`](docs/assistente.md#limitações-conhecidas).
 
@@ -146,7 +150,9 @@ a API cria o banco sozinha e o Swagger abre no navegador.
 docker compose up -d --build
 ```
 
-Swagger em http://localhost:8080/swagger.
+Swagger em http://localhost:8080/swagger. Na primeira vez o modelo de IA também é baixado (cerca de 3,3 GB);
+acompanhe com `docker compose logs -f ollama-model`. A API não espera por isso: até o modelo ficar pronto, só o chat
+responde 503. Para subir sem a IA: `AI_ENABLED=false` no `.env` e `docker compose up -d --build sqlserver api`.
 
 Sem Gmail configurado, o código do OTP aparece no log (janela de saída do VS ou `docker logs clinicagent-api`).
 Para parar: `docker compose down` (os dados ficam no volume; `docker compose down -v` apaga tudo).
@@ -228,7 +234,7 @@ senha `ClinicAgent.Dev123`, marcando "Trust server certificate".
    dotnet test
    ```
 
-   Não precisam de Google, Gmail nem Ollama. Os testes da API fazem login de verdade, com a autorização ligada.
+   Não precisam de Google nem Gmail. Os que conversam com o modelo real aparecem como pulados sem o Ollama: veja [como rodar](docs/ia-ollama.md#testes-com-o-modelo-real). Os testes da API fazem login de verdade, com a autorização ligada.
    Os de concorrência, de migration e do aceite de privacidade precisam de um SQL Server e aparecem como pulados sem ele. Para rodá-los com o
    SQL Server do `docker compose` (cada teste cria e apaga o próprio banco `ClinicAgentTests_...`), no cmd:
 
@@ -278,20 +284,20 @@ Essa rota só existe em desenvolvimento. Sem a senha de app, o código do cadast
 
 ## Testar o assistente de IA (Ollama)
 
-O agente fica **desligado por padrão** e o Docker principal funciona sem Ollama. Para testar localmente:
+O Ollama é o provedor de IA principal desta versão e vem ligado. Não precisa de chave nem de conta. A OpenAI não está implementada: ela é uma opção para uma evolução comercial futura, e não existe troca automática de provedor. Modelo, requisitos, configurações e solução de problemas: [`docs/ia-ollama.md`](docs/ia-ollama.md).
 
-1. Instale o [Ollama](https://ollama.com), baixe um modelo com suporte a ferramentas (ex.: `ollama pull qwen2.5:7b`) e confira o nome com `ollama list`.
+1. Suba tudo com `docker compose up -d --build` e espere o modelo: http://localhost:8080/health/ai responde `Ready` quando ele estiver instalado.
 2. [Entre na API](#entrar-na-api) como administrador e cadastre um serviço, um profissional com expediente e um paciente com telefone (`POST /api/patients/register`, confirmando o e-mail).
-3. Ligue a IA e aponte o assistente para a clínica e o telefone do paciente, com user-secrets no projeto `ClinicAgent.API`:
+3. Aponte o assistente para a clínica e o telefone do paciente: preencha `ASSISTANT_CLINIC_ID` e `ASSISTANT_DEMO_PHONE` no `.env` e rode `docker compose up -d` de novo.
+
+   Pelo Visual Studio, use user-secrets no projeto `ClinicAgent.API` e abra a porta do Ollama só para o seu computador:
 
    ```bash
-   dotnet user-secrets set "Ai:Enabled" "true"
-   dotnet user-secrets set "Ai:Model" "qwen2.5:7b"
+   docker compose -f docker-compose.yml -f docker-compose.ollama-port.yml up -d sqlserver ollama ollama-model
    dotnet user-secrets set "Assistant:ClinicId" "<id da clínica>"
    dotnet user-secrets set "Assistant:DemoContactPhone" "<telefone do paciente>"
    ```
 
-   No Docker: preencha `AI_MODEL`, `ASSISTANT_CLINIC_ID` e `ASSISTANT_DEMO_PHONE` no `.env` e rode `docker compose -f docker-compose.yml -f docker-compose.ollama.yml up -d --build`.
 4. Converse (no cmd do Windows; pelo Visual Studio, troque 8080 pela porta do perfil):
 
    ```bash
@@ -385,10 +391,12 @@ mas confirmar e cancelar continuam funcionando e o evento é ajustado depois.
 - [x] Docker Compose
 - [x] Ferramentas de agendamento para o assistente de IA (tool calling)
 - [x] Agente conversacional com IA local (Ollama, via Microsoft.Extensions.AI), com histórico no SQL Server (rota de demonstração)
+- [x] Ollama como provedor principal, com modelo avaliado em português e testes com o modelo real no CI
 - [x] Login da equipe, papéis e isolamento entre clínicas
 - [x] Aviso de privacidade por clínica, com aceite do paciente pela conversa
 - [ ] Interface de chat para demonstração
 - [ ] Integração com o WhatsApp (Meta)
+- [ ] Avaliar um provedor de IA pago (por exemplo, OpenAI) para a versão comercial
 
 ## Autor
 

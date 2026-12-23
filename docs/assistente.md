@@ -1,6 +1,6 @@
 # Assistente de IA: como funciona
 
-Este documento descreve o agente conversacional que já está no código: como uma mensagem é tratada, o que fica gravado, como as falhas são tratadas e o que ainda não é garantido. As regras de negócio estão em [`regras-de-negocio.md`](regras-de-negocio.md).
+Este documento descreve o agente conversacional que já está no código: como uma mensagem é tratada, o que fica gravado, como as falhas são tratadas e o que ainda não é garantido. As regras de negócio estão em [`regras-de-negocio.md`](regras-de-negocio.md), e o provedor de IA (modelo, configuração, Docker e testes com o modelo real) em [`ia-ollama.md`](ia-ollama.md).
 
 ## Visão geral
 
@@ -11,7 +11,9 @@ POST /api/dev/chat (só em Development)
        -> PersonalDataRedactor     tira CPF, e-mail e telefone antes de gravar e antes do modelo
        -> HandoffDetector          pedido de pessoa, urgência, reclamação, exclusão de dados: vai para a clínica sem o modelo
        -> IChatClient              Ollama via Microsoft.Extensions.AI, com UseFunctionInvocation (loop de ferramentas)
-            -> GuardedAIFunction -> ToolExecutionGuard -> SchedulingTools e PrivacyTools -> casos de uso
+            -> OllamaCallClient    uma chamada ao Ollama; traduz as falhas (fora do ar, sem modelo, tempo esgotado)
+            -> GuardedAIFunction -> ToolReferences -> ToolExecutionGuard -> SchedulingTools e PrivacyTools -> casos de uso
+       -> SchedulingClaims         tira da resposta o que o modelo afirmou e o banco não confirma
        -> PrivacyReplyComposer     anexa o aviso oficial ou a confirmação do aceite à resposta
        -> grava a resposta e fecha o turno
 ```
@@ -39,6 +41,23 @@ Cada mensagem do paciente é um turno com estado (`TurnStatus`): `Processing`, `
 - O mesmo `messageId` de uma mensagem já respondida devolve a mesma resposta (`duplicate: true`), sem chamar o modelo.
 - O mesmo `messageId` com **outro conteúdo** é recusado com **409**. A comparação usa um HMAC do texto original (`ContentFingerprint`), então o texto original (que pode ter CPF) não é guardado.
 - Um turno que falhou (`Failed`) pode ser tentado de novo com o mesmo `messageId`: ele é retomado, sem duplicar a mensagem (se ainda for a última da conversa).
+
+## O modelo como componente não confiável
+
+O texto e os argumentos do modelo passam por estas barreiras, todas no código:
+
+| Risco | O que o código faz |
+|---|---|
+| Id inventado, trocado ou de outra pessoa | O modelo nunca vê ids do banco. `ToolReferences` entrega referências curtas que valem só para aquela mensagem e têm tipo (`servico-1`, `consulta-2`), e os casos de uso continuam conferindo clínica e contato. |
+| Argumento ausente, desconhecido ou com formato errado | `ToolArgumentValidator` recusa antes de registrar ou executar. A resposta de erro lista os valores que existem para aquele contato, para o modelo corrigir em vez de adivinhar. |
+| Referência esquecida de uma mensagem para a outra | O prompt repete só as que a conversa já pede: o paciente único (sem nome), os pacientes já citados (primeiro nome), as reservas sem resposta e, se o paciente falou em cancelar ou remarcar, as consultas ativas. |
+| Confirmar, remarcar ou cancelar o que não existe | Só vão para o modelo as ferramentas que podem funcionar naquele momento: `ConfirmarConsulta` aparece quando há uma reserva esperando resposta; `RemarcarConsulta` e `CancelarConsulta`, quando há consulta ativa. Não é autorização: os casos de uso continuam conferindo tudo. |
+| Dizer que fez sem chamar a ferramenta, ou desistir depois de um argumento recusado | O backend avisa o modelo e dá **uma** segunda chance, dentro do mesmo tempo limite. Nunca depois de uma operação concluída ou com resultado desconhecido. O aviso não é gravado na conversa. |
+| Conta de data errada ("amanhã", "quarta-feira") | `DateMentions` transforma os dias que o paciente citou em datas e as coloca no prompt. |
+| "Sua consulta foi marcada" sem ter sido | `SchedulingClaims` compara as frases que afirmam marcação, confirmação, remarcação ou cancelamento com as operações gravadas e com as consultas do banco. Frase falsa sai, e entra um texto fixo com a situação real. |
+| Operação feita que o modelo esqueceu de contar, ou contou com data errada | O texto fixo da operação gravada é acrescentado. |
+| Reservar e confirmar sozinho | `ToolExecutionGuard` recusa `ConfirmarConsulta` na mesma mensagem da reserva: o paciente vê o que foi reservado e responde antes. |
+| Rascunhos entre uma ferramenta e outra | Só a última mensagem do modelo vai para o paciente. |
 
 ## Operações que alteram dados (idempotência)
 
@@ -119,7 +138,8 @@ A equipe da clínica entra com login ([`autenticacao.md`](autenticacao.md)), mas
 - Todas as rotas `/api/dev/...` do assistente respondem 404 fora de `Development`.
 - As rotas de conversas (`/api/dev/conversations/...`) exigem login. Só o chat é anônimo, porque simula o paciente.
 - O contato é sempre o telefone de demonstração da configuração (`Assistant:DemoContactPhone`). O corpo só tem `message` e `messageId`; qualquer campo extra (contato, clínica, conversa) é ignorado.
-- Com a IA desligada (`Ai:Enabled=false`, o padrão), a rota de chat responde 503.
+- Com a IA desligada (`Ai:Enabled=false`), a rota de chat responde 503.
+- `GET /health/ai` também só existe em Development, e responde apenas a situação e o nome do modelo.
 
 ## Limitações conhecidas
 
@@ -136,4 +156,5 @@ A equipe da clínica entra com login ([`autenticacao.md`](autenticacao.md)), mas
 - **Com a conversa em atendimento humano**, um "Li e aceito" fica gravado como mensagem, mas não vira aceite. O paciente responde de novo quando a conversa voltar para a IA.
 - **A lista de frases de aceite é curta de propósito:** um aceite escrito de outro jeito recebe o lembrete em vez de ser registrado.
 - **Retirar do texto do modelo uma falsa afirmação de aceite usa padrões**, então uma frase incomum pode passar. O registro no banco não é afetado.
-- **O modelo real não faz parte dos testes automáticos:** eles usam um modelo roteirizado. As garantias do aceite estão no código e não dependem de o modelo obedecer.
+- **`SchedulingClaims` e `DateMentions` reconhecem padrões.** Uma afirmação falsa escrita de um jeito incomum pode passar, e um dia citado de outro modo ("na outra semana") fica por conta do modelo. O que está gravado no banco não é afetado.
+- **O modelo pode errar o pedido.** O código garante que nada inválido é gravado e que a resposta não mente sobre o que foi gravado, mas não que o modelo entendeu o paciente. Por isso a confirmação do paciente antes de marcar continua valendo. Os erros observados estão em [`ia-ollama.md`](ia-ollama.md#limitações-conhecidas).
