@@ -166,7 +166,7 @@ Outro modelo: `set OLLAMA_TEST_MODEL=<modelo>`. A conversa inteira aparece no re
 
 O job `ollama-tests` sobe o Ollama e o SQL Server, usa o modelo do `appsettings.json` (guardado em cache entre execuções), espera o modelo gerar texto de verdade e roda todos esses testes. Lá eles **nunca são pulados**: sem o Ollama, falham. As conversas ficam no artefato `conversas-ollama`.
 
-**Limites do runner:** as máquinas do GitHub não têm placa de vídeo, então o job leva de 20 a 35 minutos e tem limite de 90. Ele é separado do job principal, que continua rápido. O texto do modelo varia entre processadores, mesmo com temperatura 0, e o GitHub usa mais de um tipo; por isso os testes conferem o banco e aceitam que o paciente precise confirmar mais de uma vez. Se o tempo virar um problema, a saída é um [runner próprio](https://docs.github.com/actions/hosting-your-own-runners) com placa de vídeo, trocando só o `runs-on` do job, sem tirar testes.
+**Limites do runner:** as máquinas do GitHub não têm placa de vídeo, então o job leva de 12 a 35 minutos, conforme o processador sorteado, e tem limite de 90. Ele é separado do job principal, que continua rápido. O texto do modelo varia entre processadores, mesmo com temperatura 0, e o GitHub usa mais de um tipo; por isso os testes conferem o banco e aceitam que o paciente precise confirmar mais de uma vez. Se o tempo virar um problema, a saída é um [runner próprio](https://docs.github.com/actions/hosting-your-own-runners) com placa de vídeo, trocando só o `runs-on` do job, sem tirar testes.
 
 ## Limitações conhecidas
 
