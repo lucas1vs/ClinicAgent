@@ -166,13 +166,13 @@ Outro modelo: `set OLLAMA_TEST_MODEL=<modelo>`. A conversa inteira aparece no re
 
 O job `ollama-tests` sobe o Ollama e o SQL Server, usa o modelo do `appsettings.json` (guardado em cache entre execuções), espera o modelo gerar texto de verdade e roda todos esses testes. Lá eles **nunca são pulados**: sem o Ollama, falham. As conversas ficam no artefato `conversas-ollama`.
 
-**Limites do runner:** as máquinas do GitHub não têm placa de vídeo, então o job leva de 20 a 35 minutos e tem limite de 90. Ele é separado do job principal, que continua rápido. O texto do modelo pode variar entre processadores, mesmo com temperatura 0; por isso os testes conferem o banco e aceitam que o paciente precise confirmar mais de uma vez. Se o tempo virar um problema, a saída é um [runner próprio](https://docs.github.com/actions/hosting-your-own-runners) com placa de vídeo, trocando só o `runs-on` do job, sem tirar testes.
+**Limites do runner:** as máquinas do GitHub não têm placa de vídeo, então o job leva de 20 a 35 minutos e tem limite de 90. Ele é separado do job principal, que continua rápido. O texto do modelo varia entre processadores, mesmo com temperatura 0, e o GitHub usa mais de um tipo; por isso os testes conferem o banco e aceitam que o paciente precise confirmar mais de uma vez. Se o tempo virar um problema, a saída é um [runner próprio](https://docs.github.com/actions/hosting-your-own-runners) com placa de vídeo, trocando só o `runs-on` do job, sem tirar testes.
 
 ## Limitações conhecidas
 
 - **Lentidão sem placa de vídeo.** Em 4 núcleos de servidor (2,3 GHz), uma resposta simples leva de 5 a 20 segundos, e uma que usa duas ou três ferramentas, de 30 a 90. A primeira depois de ligar passou de 2 minutos, porque carrega o modelo. Serve para demonstração e desenvolvimento.
 - **Uma conversa por vez.** Com `OLLAMA_NUM_PARALLEL=1`, pacientes simultâneos esperam na fila, e o tempo de espera conta no limite de 240 segundos.
-- **O modelo às vezes inventa ids** ("apto-12345"), principalmente quando o contato tem mais de um paciente. O backend recusa e devolve os valores que existem. Em geral ele acerta em seguida; às vezes o paciente precisa confirmar de novo.
+- **O modelo às vezes inventa ids** ("apto-12345"), principalmente quando o contato tem mais de um paciente. Também já disse que reservou sem reservar. O backend recusa, corrige a resposta e dá uma segunda chance ao modelo. Ainda assim, às vezes o paciente precisa confirmar de novo.
 - **Às vezes pede uma confirmação a mais**, repete a saudação ou comenta um "ID" com o paciente. O id em si nunca aparece.
 - **Marcar leva pelo menos duas mensagens do paciente:** o pedido e a confirmação depois da reserva. O backend exige isso.
 - **O histórico é a memória do modelo.** Ele vê só as últimas `Assistant:MaxHistoryMessages` mensagens.

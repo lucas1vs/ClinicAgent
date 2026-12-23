@@ -159,4 +159,53 @@ public class ToolReferencesTests
         await ctx.SendAsync("Obrigada");
         Assert.DoesNotContain("consulta-1", ctx.Model.Calls[^1].Messages[0].Text);
     }
+
+    [Fact]
+    public async Task PatientsAlreadyMentioned_ShouldKeepTheirReference_OnlyByFirstName()
+    {
+        await using var ctx = await AssistantTestContext.CreateAsync();
+        var s = ctx.Scheduling;
+        var pedro = new Patient("Pedro", "Oliveira", "hmac-pedro", "cifrado");
+        pedro.AssignToClinic(s.Clinic.ClinicId);
+        pedro.SetBirthDate(new DateOnly(2018, 3, 2), SchedulingTestContext.Monday);
+        pedro.SetEmail("pedro@email.com");
+        pedro.MarkEmailAsVerified();
+        var authorization = new PatientContactAuthorization(pedro.PatientId, s.Contact.ContactId, s.Contact.ContactId);
+        authorization.Accept();
+        s.Context.AddRange(pedro, authorization);
+        await s.Context.SaveChangesAsync();
+        ctx.Model.Reply("Claro.").Reply("Qual horário?").Reply("Certo.");
+
+        await ctx.SendAsync("Quero marcar uma consulta");
+        await ctx.SendAsync("É para o Pedro");
+        await ctx.SendAsync("Às 9h");
+
+        // Ninguém foi citado: nenhum nome vai para o modelo.
+        Assert.DoesNotContain("Pedro", ctx.Model.Calls[0].Messages[0].Text);
+
+        foreach (var call in ctx.Model.Calls.Skip(1))
+        {
+            Assert.Matches("Paciente já citado: paciente-1 = Pedro", call.Messages[0].Text);
+            Assert.DoesNotContain("Oliveira", call.Messages[0].Text);
+            Assert.DoesNotContain(s.Patient.FirstName, call.Messages[0].Text);
+        }
+    }
+
+    [Theory]
+    [InlineData("Quais serviços vocês fazem?", false)]
+    [InlineData("Preciso remarcar", true)]
+    [InlineData("Quero cancelar a consulta", true)]
+    public async Task ConfirmedAppointments_ShouldGoToTheModel_OnlyToBeChanged(string message, bool expected)
+    {
+        await using var ctx = await AssistantTestContext.CreateAsync();
+        ctx.Model.CallTool("MarcarConsulta", ctx.BookArguments()).Reply("Reservei terça às 9h. Confirma?")
+            .CallTool("ConfirmarConsulta", new() { ["appointmentId"] = "consulta-1" }).Reply("Certo.").Reply("Certo.");
+        await ctx.SendAsync("Pode marcar");
+        await ctx.SendAsync("Confirmo");
+
+        await ctx.SendAsync(message);
+
+        Assert.Equal(expected, ctx.Model.Calls[^1].Messages[0].Text
+            .Contains("Consulta confirmada: consulta-1 (Limpeza de pele, 2026-12-08T09:00)."));
+    }
 }

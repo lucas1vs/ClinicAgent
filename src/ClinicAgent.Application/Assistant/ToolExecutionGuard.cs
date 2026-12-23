@@ -80,6 +80,9 @@ public sealed class ToolExecutionGuard
     // Alguma operação terminou sem que fosse possível descobrir o resultado.
     public bool HasUnknownOutcome { get; private set; }
 
+    // A última chamada foi recusada por causa dos argumentos, e o modelo não tentou outra.
+    public bool LastArgumentsRejected { get; private set; }
+
     public bool IsBlocked => _conversation.IsWithHuman;
 
     public async Task<object?> InvokeAsync(AIFunction inner, AIFunctionArguments arguments, CancellationToken cancellationToken)
@@ -101,7 +104,10 @@ public sealed class ToolExecutionGuard
         if (IsBlocked || HasUnknownOutcome)
             return ToolResult<string>.Fail(IsBlocked ? BlockedByHumanMessage : UnknownOutcomeMessage);
 
-        if (ToolArgumentValidator.Validate(inner, arguments) is { } invalid)
+        var invalid = ToolArgumentValidator.Validate(inner, arguments);
+        LastArgumentsRejected = invalid is not null;
+
+        if (invalid is not null)
             return ToolResult<string>.Fail(await ExplainAsync(invalid));
 
         if (!MutatingTools.Contains(inner.Name))

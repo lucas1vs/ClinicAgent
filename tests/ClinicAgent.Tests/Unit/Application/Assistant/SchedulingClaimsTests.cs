@@ -168,7 +168,54 @@ public class SchedulingClaimsTests
             .Reply($"Reservei terça às 9h. {SchedulingClaims.NothingDone} {SchedulingClaims.NoAppointments}");
         var booked = await ctx.SendAsync("Pode marcar");
 
-        Assert.Equal("Quer mais alguma coisa?", ctx.Model.Calls[1].Messages[2].Text);
+        Assert.Equal("Quer mais alguma coisa?", ctx.Model.Calls[^1].Messages[2].Text);
         Assert.Equal("Reservei terça às 9h.", booked.Reply);
+    }
+
+    [Fact]
+    public async Task ClaimWithoutTheTool_ShouldGetOneSecondChance()
+    {
+        await using var ctx = await AssistantTestContext.CreateAsync();
+        ctx.Model.Reply("Reservei terça às 9h.").CallTool("MarcarConsulta", ctx.BookArguments()).Reply("Reservei terça às 9h. Confirma?");
+
+        var result = await ctx.SendAsync("Sim, pode marcar");
+
+        Assert.Equal("Reservei terça às 9h. Confirma?", result.Reply);
+        Assert.Equal(AppointmentStatus.Pending, Assert.Single(await ctx.AppointmentsAsync()).Status);
+        Assert.Equal(HandleChatMessageUseCase.CorrectionMessage, ctx.Model.Calls[1].Messages[^1].Text);
+
+        // O aviso é interno: não fica na conversa.
+        ctx.Model.Reply("Certo.");
+        await ctx.SendAsync("Obrigada");
+        Assert.DoesNotContain(ctx.Model.Calls[^1].Messages, m => m.Text == HandleChatMessageUseCase.CorrectionMessage);
+    }
+
+    [Fact]
+    public async Task RejectedArguments_WhenTheModelGivesUp_ShouldGetOneSecondChance()
+    {
+        await using var ctx = await AssistantTestContext.CreateAsync();
+        var invented = ctx.BookArguments();
+        invented["patientId"] = "maria-123";
+        ctx.Model.CallTool("MarcarConsulta", invented).Reply("Posso reservar?")
+            .CallTool("MarcarConsulta", ctx.BookArguments()).Reply("Reservei terça às 9h. Confirma?");
+
+        Assert.Equal("Reservei terça às 9h. Confirma?", (await ctx.SendAsync("Sim, pode marcar")).Reply);
+        Assert.Single(await ctx.AppointmentsAsync());
+    }
+
+    [Fact]
+    public async Task SecondChance_ShouldHappenOnlyOnce_AndNeverAfterAnOperation()
+    {
+        await using var ctx = await AssistantTestContext.CreateAsync();
+        ctx.Model.Reply("Reservei terça às 9h.").Reply("Reservei terça às 9h.").Reply("não deve ser usada");
+
+        Assert.Contains(SchedulingClaims.NothingDone, (await ctx.SendAsync("Sim, pode marcar")).Reply);
+        Assert.Equal(2, ctx.Model.Calls.Count);
+
+        await using var booked = await AssistantTestContext.CreateAsync();
+        booked.Model.CallTool("MarcarConsulta", booked.BookArguments()).Reply("Sua consulta está confirmada.").Reply("não deve ser usada");
+
+        Assert.StartsWith("Reservei o horário de 08/12/2026 às 09:00.", (await booked.SendAsync("Sim, pode marcar")).Reply);
+        Assert.Equal(2, booked.Model.Calls.Count);
     }
 }

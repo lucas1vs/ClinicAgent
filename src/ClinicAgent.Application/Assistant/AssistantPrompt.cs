@@ -1,5 +1,7 @@
 using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
+using ClinicAgent.Application.Services.Privacy;
 using ClinicAgent.Domain.Entities;
 using ClinicAgent.Domain.Enums;
 
@@ -7,7 +9,7 @@ namespace ClinicAgent.Application.Assistant;
 
 // Prompt de sistema, refeito a cada mensagem (com a hora atual). Segue docs/regras-de-negocio.md,
 // seções 4, 5, 9, 10, 11 e 12. As regras de agenda em si ficam no código; aqui só o comportamento.
-public static class AssistantPrompt
+public static partial class AssistantPrompt
 {
     private static readonly CultureInfo PtBr = CultureInfo.GetCultureInfo("pt-BR");
 
@@ -16,15 +18,16 @@ public static class AssistantPrompt
 
     private const int MaxDateMentions = 5;
 
-    // O que o modelo recebe já trazido do banco, com as referências que as ferramentas aceitam: assim ele não gasta
-    // chamadas para descobrir ids nem inventa um. Nomes de pacientes e consultas já confirmadas não entram aqui: só vêm
-    // das ferramentas, quando o pedido precisa deles.
+    // O que o sistema já buscou no banco para esta mensagem. Só vai para o modelo o que a conversa pede (AppendReferences).
     public sealed record Data(
         IReadOnlyList<ServiceInfo> Services,
         IReadOnlyList<ProfessionalInfo> Professionals,
         IReadOnlyList<PatientInfo> Patients,
         IReadOnlyList<MyAppointmentInfo> Appointments,
-        IReadOnlyList<(string Text, DateTime SentAtUtc)> PatientMessages);
+        IReadOnlyList<ChatLine> Conversation);
+
+    // Uma mensagem da conversa que o modelo vai ler.
+    public sealed record ChatLine(bool FromPatient, string Text, DateTime SentAtUtc);
 
     public static string Build(Clinic clinic, DateTime nowUtc, Data data, ToolReferences references)
     {
@@ -90,7 +93,8 @@ public static class AssistantPrompt
             prompt.AppendLine($"- {label}{day.ToString("dddd, dd/MM/yyyy", PtBr)}: {day:yyyy-MM-dd}");
         }
 
-        var mentions = data.PatientMessages
+        var mentions = data.Conversation
+            .Where(m => m.FromPatient)
             .SelectMany(m => DateMentions.Describe(m.Text, DateOnly.FromDateTime(ToLocal(m.SentAtUtc, timeZone))))
             .Distinct()
             .TakeLast(MaxDateMentions)
@@ -104,16 +108,55 @@ public static class AssistantPrompt
                 prompt.AppendLine($"- {mention}");
         }
 
-        if (data.Patients.Count == 1)
-            prompt.AppendLine($"Este contato só pode marcar para um paciente: {references.Of(data.Patients[0])}. Se o pedido for para outra pessoa, ela precisa de cadastro na clínica.");
-        else if (data.Patients.Count > 1)
-            prompt.AppendLine($"Este contato pode marcar para {data.Patients.Count} pacientes: veja quem são com ListarPacientes.");
-
-        foreach (var pending in data.Appointments.Where(a => a.Status == nameof(AppointmentStatus.Pending)))
-            prompt.AppendLine($"Reserva esperando a resposta do paciente: {references.Of(pending)} ({pending.ServiceName}, {pending.Start}). Se ele confirmar, chame ConfirmarConsulta com ela; não marque de novo.");
+        AppendReferences(prompt, data, references);
 
         return prompt.ToString();
     }
+
+    // Entre uma mensagem e outra o modelo não guarda as referências e tende a inventar uma ("pedro-123"). Por isso elas
+    // vão de novo, mas só as que a conversa já pede:
+    // - paciente único: sem o nome;
+    // - vários pacientes: só os que já foram citados, pelo primeiro nome;
+    // - consultas: as reservas sem resposta e, se o paciente falou em cancelar ou remarcar, as outras ativas.
+    // O resto só vem das ferramentas.
+    private static void AppendReferences(StringBuilder prompt, Data data, ToolReferences references)
+    {
+        if (data.Patients.Count == 1)
+        {
+            prompt.AppendLine($"Este contato só pode marcar para um paciente: {references.Of(data.Patients[0])}. Se o pedido for para outra pessoa, ela precisa de cadastro na clínica.");
+        }
+        else if (data.Patients.Count > 1)
+        {
+            prompt.AppendLine($"Este contato pode marcar para {data.Patients.Count} pacientes. Para saber quem são, use ListarPacientes.");
+            var words = data.Conversation.SelectMany(m => PrivacyAnswerDetector.Normalize(m.Text).Split(' ')).ToHashSet();
+
+            foreach (var sameName in data.Patients.GroupBy(p => PrivacyAnswerDetector.Normalize(FirstName(p))).Where(g => words.Contains(g.Key)))
+            {
+                foreach (var patient in sameName)
+                    prompt.AppendLine($"- Paciente já citado: {references.Of(patient)} = {(sameName.Count() == 1 ? FirstName(patient) : patient.Name)}");
+            }
+        }
+
+        var changing = data.Conversation.Any(m => m.FromPatient && ChangePattern().IsMatch(PrivacyAnswerDetector.Normalize(m.Text)));
+
+        foreach (var appointment in data.Appointments)
+        {
+            var pending = appointment.Status == nameof(AppointmentStatus.Pending);
+            var owner = data.Patients.Count > 1 ? $", {appointment.PatientName}" : "";
+            var description = $"{references.Of(appointment)} ({appointment.ServiceName}, {appointment.Start}{owner})";
+
+            if (pending)
+                prompt.AppendLine($"Reserva esperando a resposta do paciente: {description}. Se ele confirmar, chame ConfirmarConsulta com ela; não marque de novo.");
+            else if (changing)
+                prompt.AppendLine($"Consulta confirmada: {description}.");
+        }
+    }
+
+    private static string FirstName(PatientInfo patient) => patient.Name.Split(' ')[0];
+
+    // Sobre texto normalizado.
+    [GeneratedRegex(@"\b(remarc|reagend|cancel|desmarc|adia|antecip|mudar|trocar)")]
+    private static partial Regex ChangePattern();
 
     private static DateTime ToLocal(DateTime utc, TimeZoneInfo timeZone) =>
         TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(utc, DateTimeKind.Utc), timeZone);

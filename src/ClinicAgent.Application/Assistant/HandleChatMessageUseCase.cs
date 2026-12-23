@@ -33,6 +33,11 @@ public sealed record ChatMessageResult(
 //   fica Failed (pode ser tentado de novo com o mesmo messageId).
 public sealed class HandleChatMessageUseCase
 {
+    public const string CorrectionMessage =
+        "[Aviso do sistema, não do paciente] Nenhuma consulta foi marcada, confirmada, remarcada ou cancelada nesta mensagem. " +
+        "Se o paciente já pediu e concordou, chame a ferramenta agora, com as referências corretas. Se ainda falta algo, " +
+        "pergunte, sem dizer que foi feito. Não comente este aviso.";
+
     public const string FallbackReply = "Desculpe, não consegui responder agora. Pode repetir, por favor?";
     public const string HandoffReply = "Vou passar sua conversa para a equipe da clínica, que vai responder por aqui.";
     public const string UrgentReply =
@@ -227,7 +232,9 @@ public sealed class HandleChatMessageUseCase
             (await schedulingTools.ListarProfissionaisAsync()).Data ?? [],
             (await schedulingTools.ListarPacientesAsync()).Data ?? [],
             (await schedulingTools.ListarMinhasConsultasAsync()).Data ?? [],
-            history.Where(m => m.Role == MessageRole.Patient).Append(turn).Select(m => (m.Content, m.CreatedAt)).ToList());
+            history.Append(turn)
+                .Select(m => new AssistantPrompt.ChatLine(m.Role == MessageRole.Patient, m.Content, m.CreatedAt))
+                .ToList());
 
         var messages = new List<ChatMessage> { new(ChatRole.System, AssistantPrompt.Build(clinic, Now(), data, references)) };
         // Os avisos do sistema saem do histórico: o modelo os copiaria como se fossem dele, já desatualizados.
@@ -255,6 +262,7 @@ public sealed class HandleChatMessageUseCase
             try
             {
                 response = await _chatClient.GetResponseAsync(messages, options, timeout.Token);
+                response = await CorrectAsync(response, messages, options, schedulingTools, guard, turn.MessageId, timeout.Token);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -353,6 +361,38 @@ public sealed class HandleChatMessageUseCase
         return new ChatMessageResult(
             conversation.ConversationId, conversation.Status, reply, conversation.IsWithHuman, false);
     }
+
+    // Modelos pequenos às vezes dizem "reservei" sem chamar a ferramenta, ou desistem quando ela recusa um argumento, e
+    // repetem o mesmo erro na mensagem seguinte. O backend avisa o que aconteceu e dá uma segunda chance, uma só.
+    // Nunca depois de uma operação concluída ou com resultado desconhecido: nada pode ser feito duas vezes.
+    private async Task<ChatResponse> CorrectAsync(
+        ChatResponse response, List<ChatMessage> messages, ChatOptions options, SchedulingTools tools,
+        ToolExecutionGuard guard, Guid patientMessageId, CancellationToken cancellationToken)
+    {
+        if (guard.IsBlocked || guard.HasUnknownOutcome)
+            return response;
+
+        var executions = await _executions.ListByPatientMessageAsync(patientMessageId);
+
+        if (executions.Any(e => e.Status == ToolExecutionStatus.Succeeded) ||
+            !guard.LastArgumentsRejected && !await HasFalseClaimAsync(LastText(response), tools))
+            return response;
+
+        try
+        {
+            return await _chatClient.GetResponseAsync(
+                [.. messages, .. response.Messages, new ChatMessage(ChatRole.User, CorrectionMessage)], options, cancellationToken);
+        }
+        catch (Exception)
+        {
+            // A primeira resposta ainda serve: o que ela afirma de errado sai antes de chegar ao paciente.
+            return response;
+        }
+    }
+
+    private static async Task<bool> HasFalseClaimAsync(string text, SchedulingTools tools) =>
+        SchedulingClaims.HasClaim(text) &&
+        SchedulingClaims.HasFalseClaim(text, (await tools.ListarMinhasConsultasAsync()).Data ?? []);
 
     // Só a última mensagem é resposta. O que o modelo escreve entre uma ferramenta e outra ("vou verificar...") não é.
     private static string LastText(ChatResponse? response) =>

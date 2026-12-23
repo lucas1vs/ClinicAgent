@@ -84,6 +84,12 @@ public static partial class SchedulingClaims
     public static bool HasClaim(string text) =>
         SentencePattern().Matches(text).Any(sentence => Read(sentence.Value) != Claim.None);
 
+    // Alguma frase afirma o que o banco não confirma. Para uma mensagem em que nenhuma operação foi concluída.
+    public static bool HasFalseClaim(string text, IReadOnlyList<MyAppointmentInfo> active) =>
+        SentencePattern().Matches(RemoveFacts(text)).Any(sentence =>
+            Read(sentence.Value) is var claim and not Claim.None &&
+            !IsSupported(sentence.Value, claim, [], active));
+
     // Tira o texto de Facts.
     public static string RemoveFacts(string text) => FactsPattern.Replace(text, "").Trim();
 
