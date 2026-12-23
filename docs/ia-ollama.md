@@ -22,14 +22,19 @@ A IA **interpreta** a mensagem e **sugere** a ferramenta. O backend valida, deci
 
 A escolha foi feita comparando modelos pequenos nas mesmas 15 conversas em português ([testes com o modelo real](#testes-com-o-modelo-real)), na mesma máquina, sem placa de vídeo. Um teste só passa se o resultado certo estiver no banco. Os candidatos saíram da [lista do Ollama com licenças](https://cohorte.co/blog/ollama-models-list) e de [comparações públicas de uso de ferramentas](https://www.jdhodges.com/blog/local-llms-on-tool-calling-2026-pt1-local-lm/); as licenças foram conferidas com `ollama show <modelo> --license`.
 
-| Modelo | Conversas certas | Tempo total | Download | Licença |
-|---|---|---|---|---|
-| **`qwen3.5:4b`** | **15 de 15** | 17 min | 3,3 GB | Apache 2.0 |
-| `qwen3.5:2b` | 11 de 15 | 11 min | 2,7 GB | Apache 2.0 |
+| Modelo | Conversas certas | Tempo total | Download | Licença | O que deu errado |
+|---|---|---|---|---|---|
+| **`qwen3.5:4b`** | **15 de 15** | 17 min | 3,3 GB | Apache 2.0 | |
+| `ministral-3:3b` | 13 de 15 | 26 min | 3,0 GB | Apache 2.0 | Duas marcações não chegaram ao fim: pedia a confirmação várias vezes. |
+| `granite4.1:3b` | 12 de 15 | 12 min | 2,1 GB | Apache 2.0 | Pediu ao paciente o "ID do paciente" e tratou a recusa do aviso como reclamação. |
+| `qwen3.5:2b` | 11 de 15 | 11 min | 2,7 GB | Apache 2.0 | Marcou e confirmou um horário que ninguém pediu. |
+| `qwen3:4b` | interrompido | | 2,5 GB | Apache 2.0 | Mais de 4 minutos por resposta, acima do limite. |
+
+A comparação usou a mesma versão do código para todos. Depois dela, o backend ganhou mais proteções. No código final, o `qwen3.5:4b` repetiu 15 de 15 na mesma máquina e passou em todos os testes com o modelo real no CI. O `granite4.1:3b`, o segundo mais rápido, voltou a falhar na marcação para o filho.
 
 **Por que ele:**
 
-- **Confiabilidade primeiro.** Foi o que levou todos os pedidos ao resultado certo no banco: marcar, marcar para o filho, remarcar, cancelar e encaminhar para a clínica.
+- **Confiabilidade primeiro.** Foi o único que levou todos os pedidos ao resultado certo no banco: marcar, marcar para o filho, remarcar, cancelar e encaminhar para a clínica.
 - **Português.** Responde em português correto e educado, com deslizes ocasionais ("foi remarcar com sucesso").
 - **Ferramentas.** Escolhe a ferramenta certa e, quando erra um argumento, corrige com a explicação do backend.
 - **Licença.** Apache 2.0, que permite uso comercial.
@@ -161,15 +166,15 @@ Outro modelo: `set OLLAMA_TEST_MODEL=<modelo>`. A conversa inteira aparece no re
 
 O job `ollama-tests` sobe o Ollama e o SQL Server, usa o modelo do `appsettings.json` (guardado em cache entre execuções), espera o modelo gerar texto de verdade e roda todos esses testes. Lá eles **nunca são pulados**: sem o Ollama, falham. As conversas ficam no artefato `conversas-ollama`.
 
-**Limites do runner:** as máquinas do GitHub não têm placa de vídeo, então o job leva dezenas de minutos e tem limite de 90. Ele é separado do job principal, que continua rápido. O texto do modelo pode variar entre processadores, mesmo com temperatura 0; por isso os testes conferem o banco e aceitam que o paciente precise confirmar mais de uma vez. Se o tempo virar um problema, a saída é um [runner próprio](https://docs.github.com/actions/hosting-your-own-runners) com placa de vídeo, trocando só o `runs-on` do job, sem tirar testes.
+**Limites do runner:** as máquinas do GitHub não têm placa de vídeo, então o job leva de 20 a 35 minutos e tem limite de 90. Ele é separado do job principal, que continua rápido. O texto do modelo pode variar entre processadores, mesmo com temperatura 0; por isso os testes conferem o banco e aceitam que o paciente precise confirmar mais de uma vez. Se o tempo virar um problema, a saída é um [runner próprio](https://docs.github.com/actions/hosting-your-own-runners) com placa de vídeo, trocando só o `runs-on` do job, sem tirar testes.
 
 ## Limitações conhecidas
 
-- **Lentidão sem placa de vídeo.** Em 4 núcleos de servidor (2,3 GHz), uma resposta simples leva de 5 a 20 segundos, e uma que usa duas ou três ferramentas, de 30 a 90. Serve para demonstração e desenvolvimento.
+- **Lentidão sem placa de vídeo.** Em 4 núcleos de servidor (2,3 GHz), uma resposta simples leva de 5 a 20 segundos, e uma que usa duas ou três ferramentas, de 30 a 90. A primeira depois de ligar passou de 2 minutos, porque carrega o modelo. Serve para demonstração e desenvolvimento.
 - **Uma conversa por vez.** Com `OLLAMA_NUM_PARALLEL=1`, pacientes simultâneos esperam na fila, e o tempo de espera conta no limite de 240 segundos.
-- **O modelo inventa ids entre uma mensagem e outra** ("apto-12345"). O backend recusa e devolve os valores que existem, e ele acerta na chamada seguinte. Custa alguns segundos.
-- **Às vezes pede uma confirmação a mais** ou repete a saudação.
-- **Marcar leva pelo menos duas mensagens do paciente:** o pedido e a confirmação depois da reserva. Isso é uma regra do backend.
+- **O modelo às vezes inventa ids** ("apto-12345"), principalmente quando o contato tem mais de um paciente. O backend recusa e devolve os valores que existem. Em geral ele acerta em seguida; às vezes o paciente precisa confirmar de novo.
+- **Às vezes pede uma confirmação a mais**, repete a saudação ou comenta um "ID" com o paciente. O id em si nunca aparece.
+- **Marcar leva pelo menos duas mensagens do paciente:** o pedido e a confirmação depois da reserva. O backend exige isso.
 - **O histórico é a memória do modelo.** Ele vê só as últimas `Assistant:MaxHistoryMessages` mensagens.
 - **Conversas de teste não cobrem tudo.** Passar em todas mostra que os fluxos principais funcionam, não que o modelo acerta qualquer frase.
 

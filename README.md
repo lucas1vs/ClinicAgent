@@ -28,7 +28,7 @@ Essa separação é proposital: a IA entende a linguagem, e as regras ficam em c
 | Histórico de conversas no SQL Server, com operações idempotentes e passagem para atendimento humano | | |
 | Login da equipe (JWT com renovação e revogação), papéis de administrador e recepcionista e isolamento dos dados por clínica | | |
 | Aviso de privacidade por clínica, versionado, com o aceite dado pelo próprio paciente (ou pelo responsável legal) na conversa e consulta de pendências pela equipe | | |
-| Docker Compose (API + SQL Server + Ollama) e 659 testes automatizados (19 conversam com o modelo real e 26 usam um SQL Server real; todos rodam no CI) | | |
+| Docker Compose (API + SQL Server + Ollama) e 662 testes automatizados (19 conversam com o modelo real e 26 usam um SQL Server real; todos rodam no CI) | | |
 
 ## Destaques técnicos
 
