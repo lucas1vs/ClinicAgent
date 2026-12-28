@@ -130,6 +130,7 @@ O canal vem da `AssistantSession`. Uma integração com o WhatsApp só precisa m
 - **Nome do paciente:** o modelo nunca recebe o nome completo do cadastro. `SchedulingTools` reduz o nome antes de devolver qualquer resultado (`PatientNames`), então o resultado da ferramenta, o erro com os valores que existem e o prompt usam o mesmo nome mínimo:
   - normalmente, só o primeiro nome ("João");
   - com homônimos no mesmo contato, o mínimo que os diferencia: o nome composto ("João Pedro"), depois as iniciais ("João S."), depois até três letras de cada sobrenome ("João Sil."), sem escrever o sobrenome inteiro;
+  - se o próprio paciente escreve o sobrenome ("João Costa"), o servidor reconhece qual homônimo é e diz isso ao modelo com as palavras que já estão na conversa;
   - com nomes iguais em tudo, só o primeiro nome. O prompt avisa que não dá para saber quem é quem e manda passar a conversa para a clínica.
 - Quem identifica o paciente nas ferramentas é a referência (`paciente-1`), que também vem em cada consulta. O nome só ajuda o modelo a entender de quem a conversa fala.
 - **O que chega ao modelo:** dados públicos da clínica (serviços, preços, profissionais com nome completo, endereço, telefone, Pix), as mensagens recentes já filtradas, os nomes mínimos e, das consultas ativas, serviço, profissional, data, hora e situação. Não vão CPF, e-mail, telefone, data de nascimento, sobrenome do cadastro nem ids do banco.

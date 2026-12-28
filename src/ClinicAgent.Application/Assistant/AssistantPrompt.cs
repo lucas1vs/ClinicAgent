@@ -24,7 +24,8 @@ public static partial class AssistantPrompt
         IReadOnlyList<ProfessionalInfo> Professionals,
         IReadOnlyList<PatientInfo> Patients,
         IReadOnlyList<MyAppointmentInfo> Appointments,
-        IReadOnlyList<ChatLine> Conversation);
+        IReadOnlyList<ChatLine> Conversation,
+        IReadOnlyDictionary<Guid, string> CitedWithLastName);
 
     // Uma mensagem da conversa que o modelo vai ler.
     public sealed record ChatLine(bool FromPatient, string Text, DateTime SentAtUtc);
@@ -138,8 +139,22 @@ public static partial class AssistantPrompt
             foreach (var sameName in data.Patients.GroupBy(p => PrivacyAnswerDetector.Normalize(p.Name)).Where(g => g.Count() > 1))
                 prompt.AppendLine($"{string.Join(" e ", sameName.Select(references.Of))} têm o mesmo nome, e a conversa não mostra quem é quem: para marcar para um deles, não escolha; chame EncaminharParaClinica.");
 
-            foreach (var patient in data.Patients.Where(p => words.Contains(FirstWord(p))))
-                prompt.AppendLine($"- Paciente já citado: {references.Of(patient)} = {patient.Name}");
+            foreach (var sameFirstName in data.Patients.GroupBy(FirstWord).Where(g => words.Contains(g.Key)))
+            {
+                // "João Costa" já diz qual dos dois é: o outro João não foi citado.
+                var cited = sameFirstName.Count() > 1
+                    ? sameFirstName.Where(p => data.CitedWithLastName.ContainsKey(p.PatientId)).ToList()
+                    : [];
+
+                foreach (var patient in cited)
+                    prompt.AppendLine($"- Paciente já citado: {references.Of(patient)} = {patient.Name}, o mesmo que \"{data.CitedWithLastName[patient.PatientId]}\" nesta conversa. Não pergunte de novo quem é.");
+
+                if (cited.Count == 0)
+                {
+                    foreach (var patient in sameFirstName)
+                        prompt.AppendLine($"- Paciente já citado: {references.Of(patient)} = {patient.Name}");
+                }
+            }
         }
 
         var changing = data.Conversation.Any(m => m.FromPatient && ChangePattern().IsMatch(PrivacyAnswerDetector.Normalize(m.Text)));

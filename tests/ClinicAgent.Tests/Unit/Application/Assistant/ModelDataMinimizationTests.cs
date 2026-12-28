@@ -134,6 +134,32 @@ public class ModelDataMinimizationTests
         AssertNoInternalData(Sent(ctx), chosen);
     }
 
+    [Theory]
+    [InlineData("Marca para o João Costa às 9h", "João C.", "João Costa", 1)]
+    [InlineData("é pro joao da costa", "João C.", "João Costa", 1)] // o próprio paciente escreveu; o cadastro não acrescenta nada
+    [InlineData("João Costa Lima, por favor", "João C. L.", "João Costa Lima", 1)]
+    [InlineData("Marca para o João cedo", null, null, 2)] // "cedo" não é sobrenome
+    [InlineData("Marca para o João Pereira", null, null, 2)] // sobrenome que ninguém tem
+    public async Task LastNameWrittenByThePatient_ShouldTellWhichNamesakeItIs(
+        string message, string? minimal, string? cited, int listed)
+    {
+        await using var ctx = await AssistantTestContext.CreateAsync();
+        await ctx.AddPatientAsync("João", "Silva");
+        await ctx.AddPatientAsync("João", minimal == "João C. L." ? "Costa Lima" : "Costa");
+        ctx.Model.Reply("Certo.");
+
+        await ctx.SendAsync(message);
+
+        var prompt = ctx.Model.Calls[0].Messages[0].Text;
+        Assert.Equal(listed, Regex.Count(prompt, "- Paciente já citado: "));
+        Assert.DoesNotContain("Silva", Sent(ctx));
+
+        if (minimal is null)
+            Assert.DoesNotContain("Costa", Sent(ctx));
+        else
+            Assert.Contains($"= {minimal}, o mesmo que \"{cited}\" nesta conversa.", prompt);
+    }
+
     [Fact]
     public async Task PatientAndDependentWithSimilarNames_ShouldKeepTheirOwnAppointments()
     {

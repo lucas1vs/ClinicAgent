@@ -227,14 +227,16 @@ public sealed class HandleChatMessageUseCase
 
         var schedulingTools = _toolsFactory.Create(session);
         var references = new ToolReferences();
+        var lines = history.Append(turn)
+            .Select(m => new AssistantPrompt.ChatLine(m.Role == MessageRole.Patient, m.Content, m.CreatedAt))
+            .ToList();
         var data = new AssistantPrompt.Data(
             (await schedulingTools.ListarServicosAsync()).Data ?? [],
             (await schedulingTools.ListarProfissionaisAsync()).Data ?? [],
             (await schedulingTools.ListarPacientesAsync()).Data ?? [],
             (await schedulingTools.ListarMinhasConsultasAsync()).Data ?? [],
-            history.Append(turn)
-                .Select(m => new AssistantPrompt.ChatLine(m.Role == MessageRole.Patient, m.Content, m.CreatedAt))
-                .ToList());
+            lines,
+            await schedulingTools.FindCitedPatientsAsync(lines.Where(m => m.FromPatient).Select(m => m.Text)));
 
         var messages = new List<ChatMessage> { new(ChatRole.System, AssistantPrompt.Build(clinic, Now(), data, references)) };
         // Os avisos do sistema saem do histórico: o modelo os copiaria como se fossem dele, já desatualizados.

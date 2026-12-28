@@ -196,6 +196,15 @@ public sealed class SchedulingTools
             return "Consulta cancelada.";
         });
 
+    // Não é ferramenta: o servidor lê o que o paciente escreveu e reconhece de quem ele fala (PatientNames.FindCited).
+    internal async Task<IReadOnlyDictionary<Guid, string>> FindCitedPatientsAsync(IEnumerable<string> patientMessages)
+    {
+        var patients = await _authorizationRepository.ListAuthorizedPatientsAsync(_session.ContactId);
+
+        return PatientNames.FindCited(
+            patients.Where(p => p.IsActive && p.ClinicId == _session.ClinicId).ToList(), patientMessages);
+    }
+
     // As duas listagens usam o mesmo conjunto de pacientes, para o mesmo paciente ter sempre o mesmo nome.
     private IReadOnlyDictionary<Guid, string> MinimizeNames(IEnumerable<Patient> patients) =>
         PatientNames.Minimize(patients.Where(p => p.ClinicId == _session.ClinicId));
