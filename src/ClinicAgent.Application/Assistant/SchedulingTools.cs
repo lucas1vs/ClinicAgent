@@ -11,6 +11,7 @@ namespace ClinicAgent.Application.Assistant;
 // Ferramentas que o LLM pode chamar (tool calling). Cada método é fino: converte o horário
 // local da clínica para UTC, chama o caso de uso que já existe e devolve um resultado simples.
 // Quem valida e grava é sempre o caso de uso; a IA só escolhe a ferramenta e os parâmetros.
+// Tudo o que estas ferramentas devolvem vai para o modelo: o nome do paciente sai daqui já reduzido (PatientNames).
 // As descrições ([Description]) são o que o LLM lê para decidir qual ferramenta usar.
 public sealed class SchedulingTools
 {
@@ -83,11 +84,12 @@ public sealed class SchedulingTools
     public async Task<ToolResult<IReadOnlyList<PatientInfo>>> ListarPacientesAsync()
     {
         var patients = await _authorizationRepository.ListAuthorizedPatientsAsync(_session.ContactId);
+        var names = MinimizeNames(patients);
 
         return ToolResult<IReadOnlyList<PatientInfo>>.Ok(patients
             // A mesma pessoa pode ter outro cadastro em outra clínica, com o mesmo telefone.
             .Where(p => p.IsActive && p.ClinicId == _session.ClinicId)
-            .Select(p => new PatientInfo(p.PatientId, $"{p.FirstName} {p.LastName}"))
+            .Select(p => new PatientInfo(p.PatientId, names[p.PatientId]))
             .ToList());
     }
 
@@ -98,6 +100,7 @@ public sealed class SchedulingTools
         {
             var timeZone = await GetClinicTimeZoneAsync();
             var patients = await _authorizationRepository.ListAuthorizedPatientsAsync(_session.ContactId);
+            var names = MinimizeNames(patients);
             var nowUtc = _timeProvider.GetUtcNow().UtcDateTime;
 
             // O filtro de clínica e de pacientes autorizados é feito no banco.
@@ -110,7 +113,8 @@ public sealed class SchedulingTools
                     a.Status.ToString(),
                     FormatLocal(a.StartAt, timeZone),
                     FormatLocal(a.EndAt, timeZone),
-                    $"{a.Patient.FirstName} {a.Patient.LastName}",
+                    a.PatientId,
+                    names.GetValueOrDefault(a.PatientId) ?? PatientNames.First(a.Patient.FirstName),
                     a.Service.Name,
                     $"{a.Professional.FirstName} {a.Professional.LastName}"))
                 .ToList();
@@ -191,6 +195,10 @@ public sealed class SchedulingTools
             await _cancel.ExecuteAsync(appointmentId, _session.ContactId);
             return "Consulta cancelada.";
         });
+
+    // As duas listagens usam o mesmo conjunto de pacientes, para o mesmo paciente ter sempre o mesmo nome.
+    private IReadOnlyDictionary<Guid, string> MinimizeNames(IEnumerable<Patient> patients) =>
+        PatientNames.Minimize(patients.Where(p => p.ClinicId == _session.ClinicId));
 
     // Erros de regra de negócio viram mensagem para o LLM; qualquer outro erro sobe normalmente.
     private static async Task<ToolResult<T>> RunAsync<T>(Func<Task<T>> action)

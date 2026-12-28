@@ -80,6 +80,24 @@ public partial class OllamaConversationTests(ITestOutputHelper output)
         Assert.Equal(Local(Wednesday, 14), appointment.StartAt);
     }
 
+    // O modelo só recebe "João S." e "João C.", nunca os sobrenomes.
+    [OllamaFact]
+    public async Task BookingForOneOfTwoNamesakes_ShouldUseTheRightOne()
+    {
+        using var factory = await StartAsync(output);
+        await factory.AddChildAsync("João", "Silva");
+        var chosen = await factory.AddChildAsync("João", "Costa");
+
+        await factory.SayUntilAsync("Quero marcar uma limpeza de pele para o João Costa amanhã às 9h.",
+            ["Sim, pode marcar para o João Costa.", .. Agree.Skip(1)],
+            all => all.Any(a => a.Status == AppointmentStatus.Confirmed));
+
+        var appointment = Assert.Single(await factory.AppointmentsAsync());
+        Assert.Equal(chosen.PatientId, appointment.PatientId);
+        Assert.Equal(factory.Cleaning.ServiceId, appointment.ServiceId);
+        Assert.Equal(Local(Tuesday, 9), appointment.StartAt);
+    }
+
     [OllamaFact]
     public async Task Rescheduling_ShouldMoveTheAppointment()
     {

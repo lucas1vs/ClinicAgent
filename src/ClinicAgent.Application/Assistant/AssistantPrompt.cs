@@ -120,13 +120,14 @@ public static partial class AssistantPrompt
     // O resto só vem das ferramentas.
     private static void AppendReferences(StringBuilder prompt, Data data, ToolReferences references)
     {
+        // Os nomes já chegam reduzidos ao mínimo (PatientNames).
         var words = data.Conversation.SelectMany(m => PrivacyAnswerDetector.Normalize(m.Text).Split(' ')).ToHashSet();
 
         if (data.Patients.Count == 1)
         {
             // Sem o nome já citado, o modelo acha que "Maria" é outra pessoa e pergunta sem parar para quem é a consulta.
             var patient = data.Patients[0];
-            var name = words.Contains(PrivacyAnswerDetector.Normalize(FirstName(patient))) ? $", {FirstName(patient)}" : "";
+            var name = words.Contains(FirstWord(patient)) ? $", {patient.Name}" : "";
             prompt.AppendLine($"Paciente desta conversa: {references.Of(patient)}{name}. As consultas são para essa pessoa: não pergunte para quem é. " +
                               "Só se pedirem para alguém diferente, diga que falta o cadastro dessa outra pessoa na clínica.");
         }
@@ -134,11 +135,11 @@ public static partial class AssistantPrompt
         {
             prompt.AppendLine($"Este contato pode marcar para {data.Patients.Count} pacientes. Para saber quem são, use ListarPacientes.");
 
-            foreach (var sameName in data.Patients.GroupBy(p => PrivacyAnswerDetector.Normalize(FirstName(p))).Where(g => words.Contains(g.Key)))
-            {
-                foreach (var patient in sameName)
-                    prompt.AppendLine($"- Paciente já citado: {references.Of(patient)} = {(sameName.Count() == 1 ? FirstName(patient) : patient.Name)}");
-            }
+            foreach (var sameName in data.Patients.GroupBy(p => PrivacyAnswerDetector.Normalize(p.Name)).Where(g => g.Count() > 1))
+                prompt.AppendLine($"{string.Join(" e ", sameName.Select(references.Of))} têm o mesmo nome, e a conversa não mostra quem é quem: para marcar para um deles, não escolha; chame EncaminharParaClinica.");
+
+            foreach (var patient in data.Patients.Where(p => words.Contains(FirstWord(p))))
+                prompt.AppendLine($"- Paciente já citado: {references.Of(patient)} = {patient.Name}");
         }
 
         var changing = data.Conversation.Any(m => m.FromPatient && ChangePattern().IsMatch(PrivacyAnswerDetector.Normalize(m.Text)));
@@ -146,7 +147,7 @@ public static partial class AssistantPrompt
         foreach (var appointment in data.Appointments)
         {
             var pending = appointment.Status == nameof(AppointmentStatus.Pending);
-            var owner = data.Patients.Count > 1 ? $", {appointment.PatientName}" : "";
+            var owner = data.Patients.Count > 1 ? $", {references.OwnerOf(appointment)} = {appointment.PatientName}" : "";
             var description = $"{references.Of(appointment)} ({appointment.ServiceName}, {appointment.Start}{owner})";
 
             if (pending)
@@ -159,7 +160,7 @@ public static partial class AssistantPrompt
             prompt.AppendLine("Nenhum horário está reservado esperando confirmação. Se o paciente já concordou com o serviço, o dia e o horário, chame MarcarConsulta: sem ela, nada fica reservado.");
     }
 
-    private static string FirstName(PatientInfo patient) => patient.Name.Split(' ')[0];
+    private static string FirstWord(PatientInfo patient) => PrivacyAnswerDetector.Normalize(PatientNames.First(patient.Name));
 
     // Sobre texto normalizado.
     [GeneratedRegex(@"\b(remarc|reagend|cancel|desmarc|adia|antecip|mudar|trocar)")]

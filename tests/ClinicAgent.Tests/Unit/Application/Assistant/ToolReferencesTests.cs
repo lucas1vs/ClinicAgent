@@ -53,7 +53,7 @@ public class ToolReferencesTests
 
         await ctx.SendAsync("Quero terça às 9h");
 
-        Assert.Contains("paciente-1 (Maria Silva)", LastResult(ctx));
+        Assert.Contains("paciente-1 (Maria)", LastResult(ctx));
         Assert.Empty(await ctx.AppointmentsAsync());
         Assert.Empty(await ctx.ExecutionsAsync());
     }
@@ -68,9 +68,10 @@ public class ToolReferencesTests
 
         await ctx.SendAsync("Cancela a consulta 2", ctx.Session with { ContactId = stranger.ContactId });
 
-        Assert.Contains("consulta-1 (Limpeza de pele, João Pereira, 2026-12-08T14:00", LastResult(ctx));
+        Assert.Contains("consulta-1 (Limpeza de pele, paciente-1 = João, 2026-12-08T14:00", LastResult(ctx));
         Assert.DoesNotContain("T09:00", LastResult(ctx));
         Assert.DoesNotContain("Maria", LastResult(ctx));
+        Assert.DoesNotContain("Pereira", LastResult(ctx));
         Assert.All(await ctx.AppointmentsAsync(), a => Assert.Equal(AppointmentStatus.Confirmed, a.Status));
     }
 

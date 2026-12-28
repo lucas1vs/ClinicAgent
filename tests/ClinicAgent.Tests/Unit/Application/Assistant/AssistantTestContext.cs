@@ -109,6 +109,32 @@ public sealed class AssistantTestContext : IAsyncDisposable
         return contact;
     }
 
+    // Mais um paciente que este contato pode agendar.
+    public async Task<Patient> AddPatientAsync(string firstName, string lastName, Guid? patientOfClinicId = null)
+    {
+        var patient = new Patient(firstName, lastName, $"hmac-{Guid.NewGuid():N}", "cpf-cifrado");
+        patient.AssignToClinic(patientOfClinicId ?? Scheduling.Clinic.ClinicId);
+        patient.SetEmail($"{Guid.NewGuid():N}@email.com");
+        patient.MarkEmailAsVerified();
+
+        var authorization = new PatientContactAuthorization(
+            patient.PatientId, Scheduling.Contact.ContactId, Scheduling.Contact.ContactId);
+        authorization.Accept();
+        Scheduling.Context.AddRange(patient, authorization);
+        await Scheduling.Context.SaveChangesAsync();
+        return patient;
+    }
+
+    public async Task<Appointment> BookForAsync(Patient patient, DateTime startUtc, bool confirm = true)
+    {
+        var appointment = await Scheduling.Book.ExecuteAsync(new BookAppointmentCommand(
+            patient.PatientId, Scheduling.Contact.ContactId, Scheduling.Professional.ProfessionalId,
+            Scheduling.Service.ServiceId, startUtc));
+        return confirm
+            ? await Scheduling.Confirm.ExecuteAsync(appointment.AppointmentId, Scheduling.Contact.ContactId)
+            : appointment;
+    }
+
     // Outro contato, com paciente e consulta confirmada próprios: as ferramentas de cancelar e remarcar valem para ele.
     public async Task<(Contact Contact, Appointment Appointment)> AddContactWithAppointmentAsync(DateTime startUtc)
     {

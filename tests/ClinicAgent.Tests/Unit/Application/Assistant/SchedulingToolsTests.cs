@@ -234,7 +234,7 @@ public class SchedulingToolsTests
         var first = result.Data[0];
         Assert.Equal("Confirmed", first.Status);
         Assert.Equal("2026-12-08T09:00", first.Start);
-        Assert.Equal("Maria Silva", first.PatientName);
+        Assert.Equal((ctx.Patient.PatientId, "Maria"), (first.PatientId, first.PatientName));
         Assert.Equal("Limpeza de pele", first.ServiceName);
         Assert.Equal("Ana Souza", first.ProfessionalName);
     }
