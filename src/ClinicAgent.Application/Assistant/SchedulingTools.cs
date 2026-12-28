@@ -209,6 +209,15 @@ public sealed class SchedulingTools
             patients.Where(p => p.IsActive && p.ClinicId == _session.ClinicId).ToList(), _patientMessages);
     }
 
+    // Não é ferramenta: quem escreve fala de um paciente que tem outro cadastro com o mesmo nome completo?
+    internal async Task<bool> CitesSameNameAsync(IReadOnlyList<string> messages)
+    {
+        var patients = await _authorizationRepository.ListAuthorizedPatientsAsync(_session.ContactId);
+
+        return PatientNames.CitesSameName(
+            patients.Where(p => p.IsActive && p.ClinicId == _session.ClinicId).ToList(), messages);
+    }
+
     // As duas listagens usam o mesmo conjunto de pacientes, para o mesmo paciente ter sempre o mesmo nome.
     private IReadOnlyDictionary<Guid, string> MinimizeNames(IEnumerable<Patient> patients) =>
         PatientNames.Minimize(patients.Where(p => p.ClinicId == _session.ClinicId));

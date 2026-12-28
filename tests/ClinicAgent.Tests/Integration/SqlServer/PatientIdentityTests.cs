@@ -60,7 +60,7 @@ public class PatientIdentityTests(PrivacyApiFactory factory) : IClassFixture<Pri
         options.ClinicId = admin.ClinicId;
         options.DemoContactPhone = phone;
         var reply = (await ReadAsync<JsonElement>(await factory.CreateClient().PostAsJsonAsync("/api/dev/chat",
-            new { message = "Quero marcar uma limpeza para o João Silva" }))).GetProperty("reply").GetString();
+            new { message = "O João Silva precisa de uma limpeza" }))).GetProperty("reply").GetString();
 
         Assert.Equal(HandleChatMessageUseCase.PatientNotIdentifiedReply, reply);
         // A referência escolhida era mesmo de um dos dois.

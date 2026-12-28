@@ -70,6 +70,7 @@ Quando o mesmo contato pode marcar para dois pacientes com o mesmo primeiro nome
 | Nomes completos diferentes (João Silva e João Costa) | Marca só para quem o próprio contato citou nas mensagens dele ("João Costa", "João C." ou, numa resposta curta, "é o Costa"). Se ele não disse, a marcação é recusada, e o assistente pede o nome e o sobrenome. |
 | Nomes completos iguais, sem contar maiúsculas, acentos, espaços e "da/de/dos" | Sempre recusa. O código passa a conversa para a clínica com um texto fixo, mesmo que o modelo ignore o erro ou diga que marcou. |
 
+- Nos testes, o modelo às vezes não encaminhava: consultava horários até estourar o tempo. Por isso, se o pedido já é claro ("quero marcar para o João") e o contato não tem consulta ativa, o código passa a conversa para a clínica **sem chamar o modelo**. O mesmo vale se o modelo estourar o tempo depois de o paciente citar um nome repetido. Isso só evita espera: a trava do caso de uso não depende desse atalho.
 - Só contam pacientes ativos, da mesma clínica e que o mesmo contato pode agendar.
 - Quem lê o que o paciente escreveu é o servidor (`PatientNames.FindCited`). O modelo não tem como informar que a identificação foi feita.
 - O caso de uso é restritivo por padrão: um caminho novo que não informe quem identificou o paciente fica bloqueado. Só a rota da equipe (`POST /api/appointments`, com login) marca para nomes iguais, porque ali uma pessoa escolhe o cadastro.

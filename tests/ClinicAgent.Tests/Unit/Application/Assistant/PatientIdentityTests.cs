@@ -94,15 +94,16 @@ public class PatientIdentityTests
             .CallTool("MarcarConsulta", Book("paciente-2")).CallTool("MarcarConsulta", Book("paciente-2", 14))
             .Reply("Pronto.");
 
-        var first = await ctx.SendAsync("Marca para o João", messageId: "m1");
+        var first = await ctx.SendAsync("É para o João", messageId: "m1");
         var calls = ctx.Model.Calls.Count;
-        var repeated = await ctx.SendAsync("Marca para o João", messageId: "m1");
+        var repeated = await ctx.SendAsync("É para o João", messageId: "m1");
         var insisted = await ctx.SendAsync("Pode marcar", messageId: "m2");
 
         await AssertNothingHappenedAsync(ctx);
         Assert.Equal(first.Reply, repeated.Reply);
         Assert.Null(insisted.Reply); // a conversa está com a clínica
         Assert.Equal(calls, ctx.Model.Calls.Count);
+        Assert.NotEmpty(await ctx.ExecutionsAsync());
         Assert.All(await ctx.ExecutionsAsync(), e => Assert.Equal(ToolExecutionStatus.Failed, e.Status));
     }
 
@@ -114,7 +115,67 @@ public class PatientIdentityTests
         await ctx.AddPatientAsync("João", "Pereira");
         ctx.Model.CallTool("MarcarConsulta", Book("paciente-1")).Throw(new HttpRequestException("fora do ar"));
 
-        var result = await ctx.SendAsync("Marca para o João");
+        var result = await ctx.SendAsync("É para o João");
+
+        await AssertNothingHappenedAsync(ctx);
+        Assert.Single(await ctx.ExecutionsAsync());
+        Assert.Equal((HandleChatMessageUseCase.PatientNotIdentifiedReply, ConversationStatus.Human), (result.Reply, result.Status));
+    }
+
+    // Pedido claro para um nome repetido: vai para a clínica sem gastar o modelo, que não teria como resolver.
+    [Theory]
+    [InlineData("Quero marcar para o João", true)]
+    [InlineData("Pode agendar uma limpeza pro joao pereira amanhã?", true)]
+    [InlineData("O João Pereira precisa de uma limpeza", false)] // sem pedido claro, o modelo atende
+    [InlineData("Quero marcar para a Maria", false)]
+    [InlineData("Quero marcar para o João Costa", false)]
+    [InlineData("Quero marcar uma limpeza", false)]
+    public async Task ClearRequestForIdenticalNames_ShouldGoStraightToTheClinic(string message, bool handedOff)
+    {
+        await using var ctx = await AssistantTestContext.CreateAsync();
+        await ctx.AddPatientAsync("João", "Pereira");
+        await ctx.AddPatientAsync("João", "Pereira");
+        await ctx.AddPatientAsync("Maria", "Souza");
+
+        if (message.Contains("Costa"))
+            await ctx.AddPatientAsync("João", "Costa");
+
+        ctx.Model.Reply("Qual serviço?");
+
+        var result = await ctx.SendAsync(message);
+
+        await AssertNothingHappenedAsync(ctx);
+        Assert.Equal(handedOff ? 0 : 1, ctx.Model.Calls.Count);
+        Assert.Equal(handedOff ? HandleChatMessageUseCase.PatientNotIdentifiedReply : "Qual serviço?", result.Reply);
+        Assert.Equal(handedOff ? ConversationStatus.Human : ConversationStatus.Assistant, result.Status);
+    }
+
+    [Fact]
+    public async Task IdenticalNameGivenInTheNextMessage_ShouldGoToTheClinic()
+    {
+        await using var ctx = await AssistantTestContext.CreateAsync();
+        await ctx.AddPatientAsync("João", "Pereira");
+        await ctx.AddPatientAsync("João", "Pereira");
+        ctx.Model.Reply("Para quem é a consulta?");
+
+        await ctx.SendAsync("Quero marcar uma limpeza");
+        var result = await ctx.SendAsync("É para o João");
+
+        await AssertNothingHappenedAsync(ctx);
+        Assert.Single(ctx.Model.Calls);
+        Assert.Equal((HandleChatMessageUseCase.PatientNotIdentifiedReply, ConversationStatus.Human), (result.Reply, result.Status));
+    }
+
+    // Aconteceu com o modelo real: consultou horários até estourar o tempo. Mandar de novo daria no mesmo.
+    [Fact]
+    public async Task ModelTimingOut_WithIdenticalNames_ShouldHandOffInsteadOfAskingToRetry()
+    {
+        await using var ctx = await AssistantTestContext.CreateAsync();
+        await ctx.AddPatientAsync("João", "Pereira");
+        await ctx.AddPatientAsync("João", "Pereira");
+        ctx.Model.Throw(new OperationCanceledException());
+
+        var result = await ctx.SendAsync("O João precisa de uma limpeza amanhã");
 
         await AssertNothingHappenedAsync(ctx);
         Assert.Equal((HandleChatMessageUseCase.PatientNotIdentifiedReply, ConversationStatus.Human), (result.Reply, result.Status));

@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Text.RegularExpressions;
 using ClinicAgent.Application.Abstractions.Persistence;
 using ClinicAgent.Application.Abstractions.Services;
 using ClinicAgent.Application.Services.Privacy;
@@ -32,7 +33,7 @@ public sealed record ChatMessageResult(
 // - O que o modelo diz ter marcado, confirmado, remarcado ou cancelado é conferido com o banco (SchedulingClaims).
 // - Modelo falhou: com operação concluída, responde pelo resultado gravado; sem operação, 503 e o turno
 //   fica Failed (pode ser tentado de novo com o mesmo messageId).
-public sealed class HandleChatMessageUseCase
+public sealed partial class HandleChatMessageUseCase
 {
     public const string CorrectionMessage =
         "[Aviso do sistema, não do paciente] Nenhuma consulta foi marcada, confirmada, remarcada ou cancelada nesta mensagem. " +
@@ -52,6 +53,8 @@ public sealed class HandleChatMessageUseCase
         "Passei sua conversa para a equipe da clínica, que vai ajudar por aqui.";
     public const string PatientNotIdentifiedReason = "Marcar consulta: há mais de um cadastro com o mesmo nome";
     public const string UnknownOutcomeReason = "Operação com resultado desconhecido";
+
+    private static readonly TimeSpan RecentRequest = TimeSpan.FromMinutes(30);
 
     // Ferramentas de agenda oferecidas ao modelo, em lista explícita.
     private static readonly string[] SchedulingToolNames =
@@ -262,8 +265,15 @@ public sealed class HandleChatMessageUseCase
         ChatResponse? response = null;
         Exception? modelError = null;
 
-        using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+        // Pedido para marcar para um nome repetido: já se sabe que seria recusado (PatientIdentity), então nem chama o modelo, que
+        // às vezes consulta horários até estourar o tempo. Se há consulta ativa, o pedido pode ser sobre ela: o modelo atende.
+        var recent = lines.Where(m => m.FromPatient && turn.CreatedAt - m.SentAtUtc < RecentRequest).TakeLast(2).Select(m => m.Text).ToList();
+        var citesSameName = data.Appointments.Count == 0 && await schedulingTools.CitesSameNameAsync(recent);
+        var patientNotIdentified = citesSameName && recent.Any(text => BookingPattern().IsMatch(PrivacyAnswerDetector.Normalize(text)));
+
+        if (!patientNotIdentified)
         {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(TimeSpan.FromSeconds(_options.ModelTimeoutSeconds));
 
             try
@@ -307,7 +317,9 @@ public sealed class HandleChatMessageUseCase
         var nextSequence = await _conversations.GetLastSequenceAsync(conversation.ConversationId) + 1;
 
         // Cadastros com o mesmo nome: só a recepção resolve, mesmo que o modelo não encaminhe ou diga outra coisa.
-        var patientNotIdentified = executions.Any(e => e.Error == PatientIdentity.IndistinguishableMessage);
+        // Se ele se perdeu até estourar o tempo, mandar de novo daria no mesmo.
+        patientNotIdentified |= executions.Any(e => e.Error == PatientIdentity.IndistinguishableMessage) ||
+                                citesSameName && modelError is AssistantModelException { Failure: AssistantModelFailure.Timeout };
 
         if (patientNotIdentified && !conversation.IsWithHuman)
             conversation.HandOffToHuman(PatientNotIdentifiedReason, Now());
@@ -374,6 +386,10 @@ public sealed class HandleChatMessageUseCase
         return new ChatMessageResult(
             conversation.ConversationId, conversation.Status, reply, conversation.IsWithHuman, false);
     }
+
+    // Sobre texto normalizado. "Marquei", "desmarcar" e "consulta marcada" não são pedidos para marcar.
+    [GeneratedRegex(@"\b(marcar|marca|marque|agendar|agenda|agende|reservar|reserva|reserve)\b")]
+    private static partial Regex BookingPattern();
 
     // Modelos pequenos às vezes dizem "reservei" sem chamar a ferramenta, ou desistem quando ela recusa um argumento, e
     // repetem o mesmo erro na mensagem seguinte. O backend avisa o que aconteceu e dá uma segunda chance, uma só.

@@ -55,10 +55,38 @@ public static partial class PatientNames
         return cited;
     }
 
+    // O nome citado só serve para cadastros com o nome completo igual: "João", se todos os Joões são João Pereira, ou "João
+    // Pereira", se há também um João Costa. Vale a mensagem mais nova que cita alguém.
+    public static bool CitesSameName(IReadOnlyCollection<Patient> patients, IEnumerable<string> messages)
+    {
+        var words = messages.Select(ReadWords).LastOrDefault(m => m.Any(w => patients.Any(p => IsSame(w, First(p.FirstName))))) ?? [];
+
+        return words.Where((word, i) =>
+        {
+            var rest = words.Skip(i + 1).ToList();
+            var best = MostNamed(patients.Where(p => IsSame(word, First(p.FirstName))).Select(p => (p, ReadNames(p, rest))));
+
+            return best.Count > 1 && best.All(m => HasSameFullName(m.Patient, best[0].Patient));
+        }).Any();
+    }
+
+    private static List<string> ReadWords(string message) =>
+        WordPattern().Matches(message.Normalize(NormalizationForm.FormC)).Select(m => m.Value).ToList();
+
+    // Quem tem mais nomes citados. No empate, "João Pereira" é quem se chama só assim, e não o João Pedro Pereira.
+    private static List<(Patient Patient, List<string> Names)> MostNamed(IEnumerable<(Patient Patient, List<string> Names)> matches)
+    {
+        var best = matches.GroupBy(m => m.Names.Count).MaxBy(g => g.Key)?.ToList() ?? [];
+
+        return best.Count > 1 && best[0].Names.Count > 0 && best.Where(m => m.Names.Count == OtherNames(m.Patient).Count).ToList() is { Count: > 0 } exact
+            ? exact
+            : best;
+    }
+
     private static Dictionary<Guid, string> FindCited(IReadOnlyCollection<Patient> patients, string message)
     {
         var cited = new Dictionary<Guid, string>();
-        var words = WordPattern().Matches(message.Normalize(NormalizationForm.FormC)).Select(m => m.Value).ToList();
+        var words = ReadWords(message);
 
         for (var i = 0; i < words.Count; i++)
         {
@@ -75,15 +103,9 @@ public static partial class PatientNames
 
         return cited;
 
-        // Quem tem mais nomes citados. No empate, "João Pereira" é quem se chama só assim, e não o João Pedro Pereira.
         void AddBest(IEnumerable<(Patient Patient, List<string> Names)> matches)
         {
-            var best = matches.Where(m => m.Names.Count > 0).GroupBy(m => m.Names.Count).MaxBy(g => g.Key)?.ToList();
-
-            if (best is { Count: > 1 })
-                best = best.Where(m => m.Names.Count == OtherNames(m.Patient).Count).ToList();
-
-            if (best is [var only])
+            if (MostNamed(matches) is [{ Names.Count: > 0 } only])
                 cited[only.Patient.PatientId] = $"{First(only.Patient.FirstName)} {string.Join(' ', only.Names)}";
         }
     }

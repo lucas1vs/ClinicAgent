@@ -136,9 +136,6 @@ public static partial class AssistantPrompt
         {
             prompt.AppendLine($"Este contato pode marcar para {data.Patients.Count} pacientes. Para saber quem são, use ListarPacientes.");
 
-            foreach (var sameName in data.Patients.GroupBy(p => PrivacyAnswerDetector.Normalize(p.Name)).Where(g => g.Count() > 1))
-                prompt.AppendLine($"{string.Join(" e ", sameName.Select(references.Of))} têm o mesmo nome, e a conversa não mostra quem é quem: para marcar para um deles, não escolha; chame EncaminharParaClinica.");
-
             foreach (var sameFirstName in data.Patients.GroupBy(FirstWord).Where(g => words.Contains(g.Key)))
             {
                 // "João Costa" já diz qual dos dois é: o outro João não foi citado.
@@ -173,6 +170,15 @@ public static partial class AssistantPrompt
 
         if (data.Appointments.All(a => a.Status != nameof(AppointmentStatus.Pending)))
             prompt.AppendLine("Nenhum horário está reservado esperando confirmação. Se o paciente já concordou com o serviço, o dia e o horário, chame MarcarConsulta: sem ela, nada fica reservado.");
+
+        // Por último, porque contraria a linha de cima: sem isto o modelo consulta pacientes e horários sem parar. O backend
+        // recusa a marcação de qualquer jeito (PatientIdentity).
+        foreach (var sameName in data.Patients.GroupBy(p => PrivacyAnswerDetector.Normalize(p.Name)).Where(g => g.Count() > 1))
+        {
+            var who = words.Contains(FirstWord(sameName.First())) ? sameName.First().Name : "um deles";
+            prompt.AppendLine($"{string.Join(" e ", sameName.Select(references.Of))} têm o mesmo nome, e só a recepção sabe quem é quem. " +
+                              $"Se o pedido é marcar para {who}, não consulte pacientes nem horários e não chame MarcarConsulta: chame EncaminharParaClinica agora.");
+        }
     }
 
     private static string FirstWord(PatientInfo patient) => PrivacyAnswerDetector.Normalize(PatientNames.First(patient.Name));

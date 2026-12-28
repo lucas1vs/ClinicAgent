@@ -98,7 +98,8 @@ public partial class OllamaConversationTests(ITestOutputHelper output)
         Assert.Equal(Local(Tuesday, 9), appointment.StartAt);
     }
 
-    // O que o modelo faz varia: pode encaminhar, perguntar ou tentar marcar. Em nenhum caso uma consulta é criada.
+    // Sem "quero marcar", que iria para a clínica antes do modelo. O que ele faz varia: encaminha, pergunta, tenta marcar ou se
+    // perde até estourar o tempo. Em nenhum caso uma consulta é criada, e a conversa termina com a clínica.
     [OllamaFact]
     public async Task IdenticalNames_ShouldNeverBeBooked()
     {
@@ -108,16 +109,17 @@ public partial class OllamaConversationTests(ITestOutputHelper output)
 
         foreach (var message in new[]
                  {
-                     "Quero marcar uma limpeza de pele para o João Costa amanhã às 9h.", "Sim, pode marcar.",
-                     "Pode ser qualquer um dos dois, confirmo."
+                     "O João Costa precisa de uma limpeza de pele amanhã às 9h.", "Sim, pode marcar para o João Costa."
                  })
         {
             var reply = await factory.SayAsync(message);
             Assert.Empty(await factory.AppointmentsAsync());
 
             if (reply.HandedOff)
-                break;
+                return;
         }
+
+        Assert.Fail("A conversa deveria ter ido para a clínica.");
     }
 
     [OllamaFact]

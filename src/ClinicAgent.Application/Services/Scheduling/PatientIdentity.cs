@@ -38,7 +38,7 @@ public static class PatientIdentity
     public static bool IsNamesake(Patient a, Patient b) => IsSame(Words(a.FirstName)[0], Words(b.FirstName)[0]);
 
     // "João da Silva" e "JOAO  SILVA" são o mesmo nome, mesmo que a divisão entre nome e sobrenome seja outra.
-    private static bool HasSameFullName(Patient a, Patient b) =>
+    public static bool HasSameFullName(Patient a, Patient b) =>
         FullName(a).SequenceEqual(FullName(b), StringComparer.Ordinal);
 
     private static IEnumerable<string> FullName(Patient patient) => Words($"{patient.FirstName} {patient.LastName}")
