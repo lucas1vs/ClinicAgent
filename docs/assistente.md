@@ -67,10 +67,12 @@ Quando o mesmo contato pode marcar para dois pacientes com o mesmo primeiro nome
 | Situação | O que acontece |
 |---|---|
 | Nenhum outro paciente do contato tem o mesmo primeiro nome | Marca normalmente. |
-| Nomes completos diferentes (João Silva e João Costa) | Marca só para quem o próprio contato citou nas mensagens dele ("João Costa", "João C." ou, numa resposta curta, "é o Costa"). Se ele não disse, a marcação é recusada, e o assistente pede o nome e o sobrenome. |
+| Nomes completos diferentes (João Silva e João Costa) | Marca só se o servidor identificou **um único** paciente no que o próprio contato escreveu ("João Costa", "João C." ou, numa resposta curta, "é o Costa"). O assistente pode perguntar antes; se o modelo tentar marcar sem isso, a tentativa é recusada, e o código passa a conversa para a clínica com um texto fixo, sem nomes. Se o modelo só escolheu o cadastro errado, ele recebe o erro e pode corrigir. |
 | Nomes completos iguais, sem contar maiúsculas, acentos, espaços e "da/de/dos" | Sempre recusa. O código passa a conversa para a clínica com um texto fixo, mesmo que o modelo ignore o erro ou diga que marcou. |
 
 - Nos testes, o modelo às vezes não encaminhava: consultava horários até estourar o tempo. Por isso, se o pedido já é claro ("quero marcar para o João") e o contato não tem consulta ativa, o código passa a conversa para a clínica **sem chamar o modelo**. O mesmo vale se o modelo estourar o tempo depois de o paciente citar um nome repetido. Isso só evita espera: a trava do caso de uso não depende desse atalho.
+- **O que vale como identificação:** a mensagem mais nova que fala dos homônimos decide. Se ela cita dois deles, mesmo que um só pelo sobrenome, traz o primeiro nome sem sobrenome, tem uma negação no trecho do nome ("João Silva, não João Costa", "não é o João Costa") ou diz "o outro", ninguém está identificado, nem quem foi citado antes. Uma mensagem posterior e clara resolve. O servidor não tenta interpretar a frase: na dúvida, recusa. Por isso, às vezes ele recusa uma frase que uma pessoa entenderia.
+- **Validade:** a citação vale por 2 horas. Mensagens que o modelo não conseguiu responder também contam, para uma correção não se perder.
 - Só contam pacientes ativos, da mesma clínica e que o mesmo contato pode agendar.
 - Quem lê o que o paciente escreveu é o servidor (`PatientNames.FindCited`). O modelo não tem como informar que a identificação foi feita.
 - O caso de uso é restritivo por padrão: um caminho novo que não informe quem identificou o paciente fica bloqueado. Só a rota da equipe (`POST /api/appointments`, com login) marca para nomes iguais, porque ali uma pessoa escolhe o cadastro.
@@ -172,7 +174,8 @@ A equipe da clínica entra com login ([`autenticacao.md`](autenticacao.md)), mas
 - **O filtro de dados pessoais é por padrões** (CPF, e-mail, telefone). Nomes, endereços e relatos de saúde em texto livre continuam passando e ficam no histórico até a retenção ou a exclusão. Onze dígitos seguidos são tratados como CPF, mesmo quando são um celular.
 - **O nome mínimo vale para o que sai do cadastro.** Se o próprio paciente escrever um sobrenome, ele vai na mensagem. O aviso de privacidade cita o primeiro nome como está no cadastro ("João Pedro") e fica no histórico que o modelo lê. Se a equipe cadastrar o sobrenome no campo do primeiro nome, ele pode aparecer quando houver homônimos.
 - **Dois cadastros com nome igual em tudo** não têm como ser diferenciados pela conversa. A consulta nova só sai pela recepção.
-- **Homônimos fora do histórico recente:** se a mensagem em que o paciente disse o sobrenome já saiu da janela enviada ao modelo, o assistente pergunta de novo.
+- **Homônimos citados há mais de 2 horas** (ou fora do histórico recente) precisam ser citados de novo.
+- **Troca de paciente sem citar nome:** se o contato disse "João Costa" e depois escreve só "agora é para mim", o servidor não percebe a troca. O paciente ainda vê o nome na reserva antes de confirmar.
 - **Não dá para garantir por código que o modelo nunca escreva uma orientação de saúde** no texto. O prompt proíbe, e os casos óbvios vão para a clínica antes do modelo, mas a resposta do modelo não é auditada.
 - **O detector de encaminhamento é uma lista simples de expressões**: pega os casos óbvios, não entende contexto.
 - **Evento órfão no Google Agenda:** se a aplicação cair depois de criar o evento e a confirmação nunca for repetida (a reserva expira), o evento fica na agenda e precisa ser apagado à mão.

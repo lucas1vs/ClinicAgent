@@ -15,9 +15,12 @@ namespace ClinicAgent.Tests.Integration.SqlServer;
 public class PatientIdentityTests(PrivacyApiFactory factory) : IClassFixture<PrivacyApiFactory>
 {
     [SqlServerTheory]
-    [InlineData("paciente-1", "+5561900000101")]
-    [InlineData("paciente-2", "+5561900000102")]
-    public async Task IdenticalNames_ChosenByTheModel_ShouldLeaveNoAppointment(string chosen, string phone)
+    [InlineData("paciente-1", "+5561900000101", "Silva", "O João Silva precisa de uma limpeza")] // nomes idênticos
+    [InlineData("paciente-2", "+5561900000102", "Silva", "O João Silva precisa de uma limpeza")]
+    [InlineData("paciente-1", "+5561900000103", "Costa", "Quero marcar para o João Silva, não para o João Costa")]
+    [InlineData("paciente-2", "+5561900000104", "Costa", "Quero marcar para o João Silva, não para o João Costa")]
+    public async Task PatientNotIdentified_ChosenByTheModel_ShouldLeaveNoAppointment(
+        string chosen, string phone, string secondLastName, string message)
     {
         var admin = await factory.CreateClinicAsync();
         var service = await ReadAsync<ServiceResponse>(await admin.Client.PostAsJsonAsync(
@@ -40,11 +43,11 @@ public class PatientIdentityTests(PrivacyApiFactory factory) : IClassFixture<Pri
         })).EnsureSuccessStatusCode();
         var joaos = new List<Guid>();
 
-        foreach (var (name, cpf) in new[] { ("João", "111.444.777-35"), ("JOAO", "529.982.247-25") })
+        foreach (var (name, lastName, cpf) in new[] { ("João", "Silva", "111.444.777-35"), ("JOAO", secondLastName, "529.982.247-25") })
             joaos.Add((await ReadAsync<PatientResponse>(await admin.Client.PostAsJsonAsync("/api/patients/dependents", new
             {
                 guardianPatientId = guardian.PatientId, guardianContactId = guardian.ContactId, relationship = "Parent",
-                firstName = name, lastName = "Silva", cpf, birthDate = "2018-03-02"
+                firstName = name, lastName, cpf, birthDate = "2018-03-02"
             }))).PatientId);
 
         var day = DateTime.UtcNow.Date.AddDays(3);
@@ -60,11 +63,11 @@ public class PatientIdentityTests(PrivacyApiFactory factory) : IClassFixture<Pri
         options.ClinicId = admin.ClinicId;
         options.DemoContactPhone = phone;
         var reply = (await ReadAsync<JsonElement>(await factory.CreateClient().PostAsJsonAsync("/api/dev/chat",
-            new { message = "O João Silva precisa de uma limpeza" }))).GetProperty("reply").GetString();
+            new { message }))).GetProperty("reply").GetString();
 
         Assert.Equal(HandleChatMessageUseCase.PatientNotIdentifiedReply, reply);
         // A referência escolhida era mesmo de um dos dois.
-        Assert.Matches($"{chosen} e |e {chosen} ", factory.Model.Calls[^1].Messages[0].Text);
+        Assert.Matches($"{chosen}( e| = (João|JOAO)|.* têm o mesmo nome)", factory.Model.Calls[^1].Messages[0].Text);
 
         await using var db = factory.Database.CreateContext();
         Assert.False(await db.Appointments.AnyAsync(a => joaos.Contains(a.PatientId)));

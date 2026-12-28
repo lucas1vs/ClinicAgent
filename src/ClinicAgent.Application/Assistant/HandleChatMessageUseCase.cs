@@ -51,10 +51,14 @@ public sealed partial class HandleChatMessageUseCase
     public const string PatientNotIdentifiedReply =
         "Não consegui identificar com segurança para qual cadastro é a consulta que você pediu, então não reservei horário para ela. " +
         "Passei sua conversa para a equipe da clínica, que vai ajudar por aqui.";
-    public const string PatientNotIdentifiedReason = "Marcar consulta: há mais de um cadastro com o mesmo nome";
+    public const string PatientNotIdentifiedReason =
+        "Marcar consulta: não deu para identificar o paciente com segurança entre cadastros com o mesmo nome";
     public const string UnknownOutcomeReason = "Operação com resultado desconhecido";
 
     private static readonly TimeSpan RecentRequest = TimeSpan.FromMinutes(30);
+
+    // Depois disso, o nome citado pode ser de outro pedido.
+    private static readonly TimeSpan IdentificationWindow = TimeSpan.FromHours(2);
 
     // Ferramentas de agenda oferecidas ao modelo, em lista explícita.
     private static readonly string[] SchedulingToolNames =
@@ -236,7 +240,13 @@ public sealed partial class HandleChatMessageUseCase
         var lines = history.Append(turn)
             .Select(m => new AssistantPrompt.ChatLine(m.Role == MessageRole.Patient, m.Content, m.CreatedAt))
             .ToList();
-        var schedulingTools = _toolsFactory.Create(session, lines.Where(m => m.FromPatient).Select(m => m.Text).ToList());
+        // Para identificar o paciente contam também as mensagens que o modelo não conseguiu responder: uma delas pode ser a
+        // correção ("errei, é o João Silva").
+        var patientMessages = (await _conversations.ListLastMessagesAsync(conversation.ConversationId, _options.MaxHistoryMessages))
+            .Where(m => m.Role == MessageRole.Patient && turn.CreatedAt - m.CreatedAt < IdentificationWindow)
+            .Select(m => m.Content)
+            .ToList();
+        var schedulingTools = _toolsFactory.Create(session, patientMessages);
         var references = new ToolReferences();
         var data = new AssistantPrompt.Data(
             (await schedulingTools.ListarServicosAsync()).Data ?? [],
@@ -316,9 +326,9 @@ public sealed partial class HandleChatMessageUseCase
         var recovery = RecoveryReply.Build(executions);
         var nextSequence = await _conversations.GetLastSequenceAsync(conversation.ConversationId) + 1;
 
-        // Cadastros com o mesmo nome: só a recepção resolve, mesmo que o modelo não encaminhe ou diga outra coisa.
+        // Paciente não identificado: só a recepção resolve, mesmo que o modelo não encaminhe ou diga outra coisa.
         // Se ele se perdeu até estourar o tempo, mandar de novo daria no mesmo.
-        patientNotIdentified |= executions.Any(e => e.Error == PatientIdentity.IndistinguishableMessage) ||
+        patientNotIdentified |= executions.Any(e => PatientIdentity.NeedsStaff(e.Error)) ||
                                 citesSameName && modelError is AssistantModelException { Failure: AssistantModelFailure.Timeout };
 
         if (patientNotIdentified && !conversation.IsWithHuman)

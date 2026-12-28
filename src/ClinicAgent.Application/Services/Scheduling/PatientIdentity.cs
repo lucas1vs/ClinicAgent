@@ -12,13 +12,19 @@ public static class PatientIdentity
         "Explique que a recepção vai ajudar e não escolha um deles.";
 
     public const string NotIdentifiedMessage =
-        "Nada foi reservado: há mais de um paciente com este primeiro nome, e quem escreve não disse de qual deles está falando. " +
-        "Peça o nome e o sobrenome do paciente e não escolha um deles.";
+        "Nada foi reservado: há mais de um paciente com este primeiro nome, e a conversa não deixa claro de qual deles se trata. " +
+        "Explique que a recepção vai ajudar e não escolha um deles.";
+
+    public const string AnotherPatientMessage =
+        "Nada foi reservado: não é este o paciente que quem escreve citou. Use a referência do paciente citado.";
 
     private static readonly string[] Particles = ["da", "das", "de", "do", "dos", "e"];
 
+    // Só a recepção resolve: o servidor não conseguiu apontar um único paciente.
+    public static bool NeedsStaff(string? error) => error is IndistinguishableMessage or NotIdentifiedMessage;
+
     // contactPatients: pacientes que o contato pode agendar. citedPatients: os que quem escreve identificou pelo nome,
-    // segundo o servidor, nunca segundo o modelo.
+    // segundo o servidor, nunca segundo o modelo. Estar entre eles não basta: entre homônimos, tem de ser o único.
     public static void EnsureIdentified(
         Patient patient, IEnumerable<Patient> contactPatients, IReadOnlyCollection<Guid> citedPatients)
     {
@@ -31,8 +37,16 @@ public static class PatientIdentity
         if (namesakes.Any(p => HasSameFullName(p, patient)))
             throw new InvalidOperationException(IndistinguishableMessage);
 
-        if (namesakes.Count > 0 && !citedPatients.Contains(patient.PatientId))
+        if (namesakes.Count == 0)
+            return;
+
+        var identified = namesakes.Append(patient).Where(p => citedPatients.Contains(p.PatientId)).ToList();
+
+        if (identified is not [var only])
             throw new InvalidOperationException(NotIdentifiedMessage);
+
+        if (only.PatientId != patient.PatientId)
+            throw new InvalidOperationException(AnotherPatientMessage);
     }
 
     public static bool IsNamesake(Patient a, Patient b) => IsSame(Words(a.FirstName)[0], Words(b.FirstName)[0]);

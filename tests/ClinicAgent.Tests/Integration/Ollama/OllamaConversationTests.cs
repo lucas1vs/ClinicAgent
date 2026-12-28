@@ -122,6 +122,25 @@ public partial class OllamaConversationTests(ITestOutputHelper output)
         Assert.Fail("A conversa deveria ter ido para a clínica.");
     }
 
+    // A mensagem cita os dois. O modelo pode perguntar, encaminhar ou tentar marcar: nada é criado antes de uma resposta
+    // clara, e depois dela só o João Silva pode ter consulta.
+    [OllamaFact]
+    public async Task TwoNamesakesInOneMessage_ShouldNotBeBookedUntilThePatientIsClear()
+    {
+        using var factory = await StartAsync(output);
+        var silva = await factory.AddChildAsync("João", "Silva");
+        await factory.AddChildAsync("João", "Costa");
+
+        var reply = await factory.SayAsync("Quero marcar uma limpeza de pele para o João Silva, não para o João Costa, amanhã às 9h.");
+        Assert.Empty(await factory.AppointmentsAsync());
+
+        if (reply.HandedOff)
+            return;
+
+        await factory.SayAsync("É para o João Silva, amanhã às 9h. Pode marcar.");
+        Assert.All(await factory.AppointmentsAsync(), a => Assert.Equal(silva.PatientId, a.PatientId));
+    }
+
     [OllamaFact]
     public async Task Rescheduling_ShouldMoveTheAppointment()
     {

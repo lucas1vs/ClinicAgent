@@ -44,7 +44,7 @@ public sealed class SchedulingToolsFactory
         _timeProvider = timeProvider;
     }
 
-    // patientMessages: o que o paciente escreveu nesta conversa, da mais antiga para a mais nova.
+    // patientMessages: o que o paciente escreveu há pouco nesta conversa, da mais antiga para a mais nova.
     public SchedulingTools Create(AssistantSession session, IReadOnlyList<string>? patientMessages = null) => new(
         session,
         patientMessages ?? [],
