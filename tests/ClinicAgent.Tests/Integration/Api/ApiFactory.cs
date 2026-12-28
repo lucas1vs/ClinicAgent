@@ -60,7 +60,9 @@ public class ApiFactory : WebApplicationFactory<Program>
         });
     }
 
-    protected virtual void ConfigureDatabase(DbContextOptionsBuilder options)
+    protected virtual void ConfigureDatabase(DbContextOptionsBuilder options) => ConfigureSqlite(options);
+
+    protected void ConfigureSqlite(DbContextOptionsBuilder options)
     {
         _connection.Open();
         options.UseSqlite(_connection);

@@ -73,6 +73,7 @@ Para quando o profissional tiver um imprevisto e não puder atender.
   - Precisa ser um paciente adulto, com e-mail confirmado, da mesma clínica e dono do telefone usado no cadastro. O menor tem um responsável só, e ele não é trocado por rota (409).
   - Cadastros antigos não têm responsável: o sistema não presume quem é.
 - **Dependente adulto:** precisa aprovar o vínculo pelo próprio WhatsApp (`PatientContactAuthorization`: `Pending` → `Authorized`, `Rejected` ou `Revoked`).
+- **Pacientes com o mesmo nome no mesmo contato:** o assistente só marca quando o próprio contato deixou claro um único paciente, com nome e sobrenome. Se ele cita mais de um, se fica dúvida ou se o nome completo é igual, nada é marcado, e a conversa passa para a clínica. A equipe marca pela rota dela, porque escolhe o cadastro. Remarcar, confirmar e cancelar continuam funcionando, porque a consulta já diz quem é o paciente.
 - Não existe plano comercial ou desconto para família no MVP; é só a funcionalidade de dependentes.
 
 ## 9. Pagamento

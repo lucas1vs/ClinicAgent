@@ -1,7 +1,9 @@
-# Sobe o SQL Server e a API. Funciona sem configurar nada (valores de desenvolvimento);
-# para trocar senha e chaves, copie .env.example para .env.
-#   docker compose up -d --build        -> banco + API em http://localhost:8080/swagger
+# Sobe o SQL Server, o Ollama (com o modelo de IA) e a API. Funciona sem configurar nada (valores de
+# desenvolvimento); para trocar senha, chaves ou modelo, copie .env.example para .env.
+#   docker compose up -d --build        -> tudo; API em http://localhost:8080/swagger
 #   docker compose up -d sqlserver      -> só o banco (para rodar a API pelo Visual Studio)
+# Na primeira vez o modelo é baixado (docker compose logs -f ollama-model). A API sobe antes disso, e o chat
+# responde 503 até o modelo ficar pronto. Outras formas de usar o Ollama: docs/ia-ollama.md.
 services:
   sqlserver:
     image: mcr.microsoft.com/mssql/server:2022-latest
@@ -21,6 +23,47 @@ services:
       retries: 12
       start_period: 20s
 
+  # Sem "ports" de propósito: o Ollama não tem senha, então só a rede interna do Docker chega até ele.
+  ollama:
+    image: ollama/ollama:${OLLAMA_VERSION:-0.40.25}
+    container_name: clinicagent-ollama
+    restart: unless-stopped
+    environment:
+      # Nenhuma mensagem de paciente sai daqui: desliga os modelos que rodam nos servidores do Ollama.
+      OLLAMA_NO_CLOUD: "1"
+      # Um pedido por vez e um modelo na memória: uso de RAM previsível. Os outros pedidos esperam na fila.
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_MAX_LOADED_MODELS: "1"
+    volumes:
+      - ollama-models:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  # Baixa o modelo e termina. Se ele já está no volume, não baixa nada nem usa a internet.
+  ollama-model:
+    image: ollama/ollama:${OLLAMA_VERSION:-0.40.25}
+    container_name: clinicagent-ollama-model
+    depends_on:
+      ollama:
+        condition: service_healthy
+    restart: on-failure:5
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+      AI_MODEL: ${AI_MODEL:-qwen3.5:4b}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        if ollama show "$$AI_MODEL" >/dev/null 2>&1; then
+          echo "Modelo $$AI_MODEL já instalado."
+        else
+          echo "Baixando $$AI_MODEL..." && ollama pull "$$AI_MODEL" && echo "Modelo $$AI_MODEL pronto."
+        fi
+
+  # Não espera o Ollama: sem ele a API sobe e o resto do sistema funciona.
   api:
     build: .
     container_name: clinicagent-api
@@ -54,6 +97,14 @@ services:
       GoogleCalendar__ClientSecret: ${GOOGLE_CLIENT_SECRET:-}
       GoogleCalendar__RefreshToken: ${GOOGLE_REFRESH_TOKEN:-}
       GoogleCalendar__RedirectUri: ${GOOGLE_REDIRECT_URI:-}
+      # IA. Os outros valores ficam no appsettings.json (docs/ia-ollama.md).
+      Ai__Enabled: ${AI_ENABLED:-true}
+      Ai__Endpoint: http://ollama:11434
+      Ai__Model: ${AI_MODEL:-qwen3.5:4b}
+      # Clínica atendida e telefone do contato da rota de demonstração (/api/dev/chat).
+      Assistant__ClinicId: ${ASSISTANT_CLINIC_ID:-00000000-0000-0000-0000-000000000000}
+      Assistant__DemoContactPhone: ${ASSISTANT_DEMO_PHONE:-}
 
 volumes:
   sqlserver-data:
+  ollama-models:

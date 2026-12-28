@@ -1,6 +1,6 @@
 # Assistente de IA: como funciona
 
-Este documento descreve o agente conversacional que já está no código: como uma mensagem é tratada, o que fica gravado, como as falhas são tratadas e o que ainda não é garantido. As regras de negócio estão em [`regras-de-negocio.md`](regras-de-negocio.md).
+Este documento descreve o agente conversacional que já está no código: como uma mensagem é tratada, o que fica gravado, como as falhas são tratadas e o que ainda não é garantido. As regras de negócio estão em [`regras-de-negocio.md`](regras-de-negocio.md), e o provedor de IA (modelo, configuração, Docker e testes com o modelo real) em [`ia-ollama.md`](ia-ollama.md).
 
 ## Visão geral
 
@@ -11,7 +11,9 @@ POST /api/dev/chat (só em Development)
        -> PersonalDataRedactor     tira CPF, e-mail e telefone antes de gravar e antes do modelo
        -> HandoffDetector          pedido de pessoa, urgência, reclamação, exclusão de dados: vai para a clínica sem o modelo
        -> IChatClient              Ollama via Microsoft.Extensions.AI, com UseFunctionInvocation (loop de ferramentas)
-            -> GuardedAIFunction -> ToolExecutionGuard -> SchedulingTools e PrivacyTools -> casos de uso
+            -> OllamaCallClient    uma chamada ao Ollama; traduz as falhas (fora do ar, sem modelo, tempo esgotado)
+            -> GuardedAIFunction -> ToolReferences -> ToolExecutionGuard -> SchedulingTools e PrivacyTools -> casos de uso
+       -> SchedulingClaims         tira da resposta o que o modelo afirmou e o banco não confirma
        -> PrivacyReplyComposer     anexa o aviso oficial ou a confirmação do aceite à resposta
        -> grava a resposta e fecha o turno
 ```
@@ -39,6 +41,43 @@ Cada mensagem do paciente é um turno com estado (`TurnStatus`): `Processing`, `
 - O mesmo `messageId` de uma mensagem já respondida devolve a mesma resposta (`duplicate: true`), sem chamar o modelo.
 - O mesmo `messageId` com **outro conteúdo** é recusado com **409**. A comparação usa um HMAC do texto original (`ContentFingerprint`), então o texto original (que pode ter CPF) não é guardado.
 - Um turno que falhou (`Failed`) pode ser tentado de novo com o mesmo `messageId`: ele é retomado, sem duplicar a mensagem (se ainda for a última da conversa).
+
+## O modelo como componente não confiável
+
+O texto e os argumentos do modelo passam por estas barreiras, todas no código:
+
+| Risco | O que o código faz |
+|---|---|
+| Id inventado, trocado ou de outra pessoa | O modelo nunca vê ids do banco. `ToolReferences` entrega referências curtas que valem só para aquela mensagem e têm tipo (`servico-1`, `consulta-2`), e os casos de uso continuam conferindo clínica e contato. |
+| Escolher um entre pacientes com o mesmo nome | Uma referência válida não prova que é a pessoa certa. `BookAppointmentUseCase` recusa a marcação antes de consultar a agenda e de gravar qualquer coisa (`PatientIdentity`, detalhes em "Pacientes com o mesmo nome"). |
+| Argumento ausente, desconhecido ou com formato errado | `ToolArgumentValidator` recusa antes de registrar ou executar. A resposta de erro lista os valores que existem para aquele contato, para o modelo corrigir em vez de adivinhar. |
+| Referência esquecida de uma mensagem para a outra | O prompt repete só as que a conversa já pede: o paciente único (com o nome só se ele já apareceu na conversa), os pacientes já citados (nome mínimo), as reservas sem resposta e, se o paciente falou em cancelar ou remarcar, as consultas ativas. |
+| Confirmar, remarcar ou cancelar o que não existe | Só vão para o modelo as ferramentas que podem funcionar naquele momento: `ConfirmarConsulta` aparece quando há uma reserva esperando resposta; `RemarcarConsulta` e `CancelarConsulta`, quando há consulta ativa. Não é autorização: os casos de uso continuam conferindo tudo. |
+| Dizer que fez sem chamar a ferramenta, ou desistir depois de um argumento recusado | O backend avisa o modelo e dá **uma** segunda chance, dentro do mesmo tempo limite. Nunca depois de uma operação concluída ou com resultado desconhecido. O aviso não é gravado na conversa. |
+| Conta de data errada ("amanhã", "quarta-feira") | `DateMentions` transforma os dias que o paciente citou em datas e as coloca no prompt. |
+| "Sua consulta foi marcada" sem ter sido | `SchedulingClaims` compara as frases que afirmam marcação, confirmação, remarcação ou cancelamento com as operações gravadas e com as consultas do banco. Frase falsa sai, e entra um texto fixo com a situação real. |
+| Operação feita que o modelo esqueceu de contar, ou contou com data errada | O texto fixo da operação gravada é acrescentado. |
+| Reservar e confirmar sozinho | `ToolExecutionGuard` recusa `ConfirmarConsulta` na mesma mensagem da reserva: o paciente vê o que foi reservado e responde antes. |
+| Rascunhos entre uma ferramenta e outra | Só a última mensagem do modelo vai para o paciente. |
+
+### Pacientes com o mesmo nome
+
+Quando o mesmo contato pode marcar para dois pacientes com o mesmo primeiro nome, quem escolhe o cadastro não pode ser o modelo. `PatientIdentity` decide no servidor, dentro de `BookAppointmentUseCase`, antes de ler o Google Agenda, reservar o horário ou gravar a consulta:
+
+| Situação | O que acontece |
+|---|---|
+| Nenhum outro paciente do contato tem o mesmo primeiro nome | Marca normalmente. |
+| Nomes completos diferentes (João Silva e João Costa) | Marca só se o servidor identificou **um único** paciente no que o próprio contato escreveu ("João Costa", "João C." ou, numa resposta curta, "é o Costa"). O assistente pode perguntar antes; se o modelo tentar marcar sem isso, a tentativa é recusada, e o código passa a conversa para a clínica com um texto fixo, sem nomes. Se o modelo só escolheu o cadastro errado, ele recebe o erro e pode corrigir. |
+| Nomes completos iguais, sem contar maiúsculas, acentos, espaços e "da/de/dos" | Sempre recusa. O código passa a conversa para a clínica com um texto fixo, mesmo que o modelo ignore o erro ou diga que marcou. |
+
+- Nos testes, o modelo às vezes não encaminhava: consultava horários até estourar o tempo. Por isso, se o pedido já é claro ("quero marcar para o João") e o contato não tem consulta ativa, o código passa a conversa para a clínica **sem chamar o modelo**. O mesmo vale se o modelo estourar o tempo depois de o paciente citar um nome repetido. Isso só evita espera: a trava do caso de uso não depende desse atalho.
+- **O que vale como identificação:** a mensagem mais nova que fala dos homônimos decide. Se ela cita dois deles, mesmo que um só pelo sobrenome, traz o primeiro nome sem sobrenome, tem uma negação no trecho do nome ("João Silva, não João Costa", "não é o João Costa") ou diz "o outro", ninguém está identificado, nem quem foi citado antes. Uma mensagem posterior e clara resolve. O servidor não tenta interpretar a frase: na dúvida, recusa. Por isso, às vezes ele recusa uma frase que uma pessoa entenderia.
+- **Validade:** a citação vale por 2 horas. Mensagens que o modelo não conseguiu responder também contam, para uma correção não se perder.
+- Só contam pacientes ativos, da mesma clínica e que o mesmo contato pode agendar.
+- Quem lê o que o paciente escreveu é o servidor (`PatientNames.FindCited`). O modelo não tem como informar que a identificação foi feita.
+- O caso de uso é restritivo por padrão: um caminho novo que não informe quem identificou o paciente fica bloqueado. Só a rota da equipe (`POST /api/appointments`, com login) marca para nomes iguais, porque ali uma pessoa escolhe o cadastro.
+- Confirmar, remarcar e cancelar partem de uma consulta que já tem paciente, então não passam por essa regra.
+- A tentativa recusada fica em `ToolExecutions` como `Failed`, sem nome.
 
 ## Operações que alteram dados (idempotência)
 
@@ -108,6 +147,13 @@ O canal vem da `AssistantSession`. Uma integração com o WhatsApp só precisa m
 - O texto oficial do aviso não passa pelo filtro abaixo, para ser mostrado exatamente como foi publicado.
 - O assistente **não pede** CPF, nome, e-mail nem outros dados pessoais nesta etapa (regra no prompt; o canal não faz cadastro).
 - Mesmo assim, o paciente pode mandar dados por conta própria. **CPF, e-mail e telefone são trocados por marcadores** antes de gravar e antes de mandar ao modelo (`PersonalDataRedactor`). A resposta do modelo passa pelo mesmo filtro.
+- **Nome do paciente:** o modelo nunca recebe o nome completo do cadastro. `SchedulingTools` reduz o nome antes de devolver qualquer resultado (`PatientNames`), então o resultado da ferramenta, o erro com os valores que existem e o prompt usam o mesmo nome mínimo:
+  - normalmente, só o primeiro nome ("João");
+  - com homônimos no mesmo contato, o mínimo que os diferencia: o nome composto ("João Pedro"), depois as iniciais ("João S."), depois até três letras de cada sobrenome ("João Sil."), sem escrever o sobrenome inteiro;
+  - se o próprio paciente escreve o sobrenome ("João Costa"), o servidor reconhece qual homônimo é e diz isso ao modelo com as palavras que já estão na conversa;
+  - com nomes iguais em tudo, só o primeiro nome. O prompt avisa que não dá para saber quem é quem, e o backend recusa a marcação.
+- Quem identifica o paciente nas ferramentas é a referência (`paciente-1`), que também vem em cada consulta. O nome só ajuda o modelo a entender de quem a conversa fala.
+- **O que chega ao modelo:** dados públicos da clínica (serviços, preços, profissionais com nome completo, endereço, telefone, Pix), as mensagens recentes já filtradas, os nomes mínimos e, das consultas ativas, serviço, profissional, data, hora e situação. Não vão CPF, e-mail, telefone, data de nascimento, sobrenome do cadastro nem ids do banco.
 - **Retenção:** conversas sem mensagens há mais de `Assistant:HistoryRetentionDays` dias (padrão 180; 0 desliga) são apagadas pela rotina automática, com as mensagens e o registro de operações. Vale para **qualquer status, inclusive conversas com a clínica**: como a clínica não é notificada, uma conversa esquecida não pode guardar dados para sempre. Cada mensagem do paciente (também as que ficam para a clínica) conta como atividade. Uma conversa com turno em andamento (`ProcessingMessageId` preenchido) nunca é apagada, por mais antigo que seja o turno: ele é verificado e fechado na próxima mensagem da conversa.
 - **Exclusão a pedido:** o pedido vai para a clínica (`HandoffDetector`), que apaga com `DELETE /api/dev/conversations/{id}`. As consultas, os aceites e as recusas do aviso de privacidade não são apagados, porque são registros da clínica. Eles guardam só a frase da resposta, não a conversa.
 - **Exclusão atômica:** a exclusão (a pedido ou pela retenção) apaga operações, mensagens e conversa numa única transação. Se uma etapa falhar, nada é apagado.
@@ -119,12 +165,17 @@ A equipe da clínica entra com login ([`autenticacao.md`](autenticacao.md)), mas
 - Todas as rotas `/api/dev/...` do assistente respondem 404 fora de `Development`.
 - As rotas de conversas (`/api/dev/conversations/...`) exigem login. Só o chat é anônimo, porque simula o paciente.
 - O contato é sempre o telefone de demonstração da configuração (`Assistant:DemoContactPhone`). O corpo só tem `message` e `messageId`; qualquer campo extra (contato, clínica, conversa) é ignorado.
-- Com a IA desligada (`Ai:Enabled=false`, o padrão), a rota de chat responde 503.
+- Com a IA desligada (`Ai:Enabled=false`), a rota de chat responde 503.
+- `GET /health/ai` também só existe em Development, e responde apenas a situação e o nome do modelo.
 
 ## Limitações conhecidas
 
 - **Sem notificação à clínica** quando a conversa é encaminhada: a equipe só vê pela rota de demonstração.
 - **O filtro de dados pessoais é por padrões** (CPF, e-mail, telefone). Nomes, endereços e relatos de saúde em texto livre continuam passando e ficam no histórico até a retenção ou a exclusão. Onze dígitos seguidos são tratados como CPF, mesmo quando são um celular.
+- **O nome mínimo vale para o que sai do cadastro.** Se o próprio paciente escrever um sobrenome, ele vai na mensagem. O aviso de privacidade cita o primeiro nome como está no cadastro ("João Pedro") e fica no histórico que o modelo lê. Se a equipe cadastrar o sobrenome no campo do primeiro nome, ele pode aparecer quando houver homônimos.
+- **Dois cadastros com nome igual em tudo** não têm como ser diferenciados pela conversa. A consulta nova só sai pela recepção.
+- **Homônimos citados há mais de 2 horas** (ou fora do histórico recente) precisam ser citados de novo.
+- **Troca de paciente sem citar nome:** se o contato disse "João Costa" e depois escreve só "agora é para mim", o servidor não percebe a troca. O paciente ainda vê o nome na reserva antes de confirmar.
 - **Não dá para garantir por código que o modelo nunca escreva uma orientação de saúde** no texto. O prompt proíbe, e os casos óbvios vão para a clínica antes do modelo, mas a resposta do modelo não é auditada.
 - **O detector de encaminhamento é uma lista simples de expressões**: pega os casos óbvios, não entende contexto.
 - **Evento órfão no Google Agenda:** se a aplicação cair depois de criar o evento e a confirmação nunca for repetida (a reserva expira), o evento fica na agenda e precisa ser apagado à mão.
@@ -136,4 +187,5 @@ A equipe da clínica entra com login ([`autenticacao.md`](autenticacao.md)), mas
 - **Com a conversa em atendimento humano**, um "Li e aceito" fica gravado como mensagem, mas não vira aceite. O paciente responde de novo quando a conversa voltar para a IA.
 - **A lista de frases de aceite é curta de propósito:** um aceite escrito de outro jeito recebe o lembrete em vez de ser registrado.
 - **Retirar do texto do modelo uma falsa afirmação de aceite usa padrões**, então uma frase incomum pode passar. O registro no banco não é afetado.
-- **O modelo real não faz parte dos testes automáticos:** eles usam um modelo roteirizado. As garantias do aceite estão no código e não dependem de o modelo obedecer.
+- **`SchedulingClaims` e `DateMentions` reconhecem padrões.** Uma afirmação falsa escrita de um jeito incomum pode passar, e um dia citado de outro modo ("na outra semana") fica por conta do modelo. O que está gravado no banco não é afetado.
+- **O modelo pode errar o pedido.** O código garante que nada inválido é gravado e que a resposta não mente sobre o que foi gravado, mas não que o modelo entendeu o paciente. Por isso a confirmação do paciente antes de marcar continua valendo. Os erros observados estão em [`ia-ollama.md`](ia-ollama.md#limitações-conhecidas).

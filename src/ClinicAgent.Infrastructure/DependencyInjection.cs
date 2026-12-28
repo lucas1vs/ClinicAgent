@@ -16,6 +16,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using OllamaSharp;
 
 namespace ClinicAgent.Infrastructure;
@@ -104,7 +105,7 @@ public static class DependencyInjection
             services.AddScoped<ICalendarService, NullCalendarService>();
         }
 
-        // IA (Ollama) só com Ai:Enabled = true; aí a configuração inválida impede a API de subir.
+        // IA (Ollama), ligada por padrão no appsettings.json. Configuração inválida impede a API de subir.
         AddAi(services, configuration);
 
         // Assistente: clínica atendida, telefone de demonstração e limites da conversa.
@@ -121,7 +122,7 @@ public static class DependencyInjection
 
             services.AddHostedService(sp => new ScheduledJobsWorker(
                 sp.GetRequiredService<IServiceScopeFactory>(),
-                sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<ScheduledJobsWorker>>(),
+                sp.GetRequiredService<ILogger<ScheduledJobsWorker>>(),
                 interval));
         }
 
@@ -157,29 +158,37 @@ public static class DependencyInjection
         });
     }
 
-    // Registra o IChatClient: Ollama por baixo e invocação de ferramentas por cima.
-    // O cliente não guarda estado de conversa e é compartilhado (singleton). As ferramentas de cada
-    // sessão serão passadas em ChatOptions.Tools a cada chamada, nunca registradas aqui.
+    // Registra o IChatClient. De cima para baixo: laço de ferramentas, parâmetros da configuração, tradução das
+    // falhas e o cliente do provedor. Não guarda estado de conversa e é compartilhado (singleton). As ferramentas
+    // de cada sessão vão em ChatOptions.Tools a cada chamada, nunca registradas aqui.
     private static void AddAi(IServiceCollection services, IConfiguration configuration)
     {
         var aiOptions = configuration.GetSection(AiOptions.SectionName).Get<AiOptions>() ?? new AiOptions();
 
         // Desligada: a API sobe sem Ollama e sem validar o resto da seção.
         if (!aiOptions.Enabled)
+        {
+            services.AddSingleton(new OllamaHealth(aiOptions));
             return;
+        }
 
         aiOptions.Validate();
 
         services.AddSingleton(aiOptions);
+        services.AddSingleton(_ => ChatClientFactory.CreateOllama(aiOptions));
+        services.AddSingleton(sp => new OllamaHealth(aiOptions, sp.GetRequiredService<OllamaApiClient>()));
 
         services
-            .AddChatClient(_ => new OllamaApiClient(aiOptions.EndpointUri, aiOptions.Model!))
+            .AddChatClient(sp => sp.GetRequiredService<OllamaApiClient>())
             .UseFunctionInvocation(configure: client =>
             {
                 client.MaximumIterationsPerRequest = aiOptions.MaxToolIterations;
                 client.IncludeDetailedErrors = false;
                 client.AllowConcurrentInvocation = false;
-            });
+            })
+            .ConfigureOptions(chat => ChatClientFactory.ApplyDefaults(chat, aiOptions))
+            .Use((inner, sp) => new OllamaCallClient(
+                inner, aiOptions.Model!, sp.GetRequiredService<ILogger<OllamaCallClient>>()));
 
         // O agente só existe com a IA ligada: assim a API sobe (e valida a injeção) sem IChatClient.
         services.AddScoped<HandleChatMessageUseCase>();

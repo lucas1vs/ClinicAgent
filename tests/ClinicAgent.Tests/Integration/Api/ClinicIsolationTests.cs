@@ -278,6 +278,29 @@ public class ClinicIsolationTests : IClassFixture<GoogleCalendarApiFactory>, IAs
         Assert.Equal(before, await SnapshotAsync(_b));
     }
 
+    // O assistente não marca para cadastros com o mesmo nome: quem resolve é a equipe, que escolhe o cadastro na tela.
+    [Fact]
+    public async Task Staff_ShouldBeAbleToBook_ForRecordsWithTheSameName()
+    {
+        var staff = _a.Receptionist.Client;
+        var children = new List<Guid>();
+
+        foreach (var cpf in new[] { ChildCpf, OtherCpf })
+        {
+            var response = await staff.PostAsJsonAsync("/api/patients/dependents", new
+            {
+                guardianPatientId = _a.Patient.PatientId, guardianContactId = _a.Patient.ContactId, relationship = "Parent",
+                firstName = "João", lastName = "Silva", cpf, birthDate = "2018-03-02"
+            });
+            children.Add((await ReadAsync<JsonElement>(response)).GetProperty("patientId").GetGuid());
+        }
+
+        var booked = await ReadAsync<AppointmentResponse>(await BookAsync(
+            staff, _a.Patient with { PatientId = children[1] }, _a.ProfessionalId, _a.ServiceId, _a.FreeSlot));
+
+        Assert.Equal(children[1], booked.PatientId);
+    }
+
     [Fact]
     public async Task ClinicIdInBody_ShouldBeIgnored()
     {

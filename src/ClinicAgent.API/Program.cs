@@ -4,6 +4,7 @@ using ClinicAgent.Application;
 using ClinicAgent.Infrastructure;
 using ClinicAgent.Infrastructure.Identity;
 using ClinicAgent.Infrastructure.Persistence.Context;
+using ClinicAgent.Infrastructure.Services.Ai;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -68,6 +69,14 @@ if (app.Environment.IsDevelopment())
         return Results.Problem(
             title: "Database unavailable",
             statusCode: StatusCodes.Status503ServiceUnavailable);
+    }).AllowAnonymous();
+
+    // O Ollama responde? O modelo configurado está instalado?
+    app.MapGet("/health/ai", async (OllamaHealth health, CancellationToken cancellationToken) =>
+    {
+        var status = await health.CheckAsync(cancellationToken);
+        return Results.Json(new { Status = status.ToString(), health.Model },
+            statusCode: status == AiHealthStatus.Ready ? StatusCodes.Status200OK : StatusCodes.Status503ServiceUnavailable);
     }).AllowAnonymous();
 }
 

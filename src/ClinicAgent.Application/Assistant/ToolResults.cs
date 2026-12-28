@@ -13,6 +13,7 @@ public sealed record ServiceInfo(Guid ServiceId, string Name, int DurationMinute
 
 public sealed record ProfessionalInfo(Guid ProfessionalId, string Name, string Specialty);
 
+// Name: o mínimo que diferencia o paciente (PatientNames), nunca o nome completo.
 public sealed record PatientInfo(Guid PatientId, string Name);
 
 // Horários sempre no fuso da clínica, no formato yyyy-MM-ddTHH:mm.
@@ -28,6 +29,7 @@ public sealed record MyAppointmentInfo(
     string Status,
     string Start,
     string End,
+    Guid PatientId,
     string PatientName,
     string ServiceName,
     string ProfessionalName);

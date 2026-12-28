@@ -11,6 +11,7 @@ namespace ClinicAgent.Application.Assistant;
 // Ferramentas que o LLM pode chamar (tool calling). Cada método é fino: converte o horário
 // local da clínica para UTC, chama o caso de uso que já existe e devolve um resultado simples.
 // Quem valida e grava é sempre o caso de uso; a IA só escolhe a ferramenta e os parâmetros.
+// Tudo o que estas ferramentas devolvem vai para o modelo: o nome do paciente sai daqui já reduzido (PatientNames).
 // As descrições ([Description]) são o que o LLM lê para decidir qual ferramenta usar.
 public sealed class SchedulingTools
 {
@@ -18,6 +19,7 @@ public sealed class SchedulingTools
     private const int MaxDaysPerSearch = 7;
 
     private readonly AssistantSession _session;
+    private readonly IReadOnlyList<string> _patientMessages;
     private readonly IClinicRepository _clinicRepository;
     private readonly IServiceRepository _serviceRepository;
     private readonly IProfessionalRepository _professionalRepository;
@@ -32,6 +34,7 @@ public sealed class SchedulingTools
 
     public SchedulingTools(
         AssistantSession session,
+        IReadOnlyList<string> patientMessages,
         IClinicRepository clinicRepository,
         IServiceRepository serviceRepository,
         IProfessionalRepository professionalRepository,
@@ -45,6 +48,7 @@ public sealed class SchedulingTools
         TimeProvider timeProvider)
     {
         _session = session;
+        _patientMessages = patientMessages;
         _clinicRepository = clinicRepository;
         _serviceRepository = serviceRepository;
         _professionalRepository = professionalRepository;
@@ -83,11 +87,12 @@ public sealed class SchedulingTools
     public async Task<ToolResult<IReadOnlyList<PatientInfo>>> ListarPacientesAsync()
     {
         var patients = await _authorizationRepository.ListAuthorizedPatientsAsync(_session.ContactId);
+        var names = MinimizeNames(patients);
 
         return ToolResult<IReadOnlyList<PatientInfo>>.Ok(patients
             // A mesma pessoa pode ter outro cadastro em outra clínica, com o mesmo telefone.
             .Where(p => p.IsActive && p.ClinicId == _session.ClinicId)
-            .Select(p => new PatientInfo(p.PatientId, $"{p.FirstName} {p.LastName}"))
+            .Select(p => new PatientInfo(p.PatientId, names[p.PatientId]))
             .ToList());
     }
 
@@ -98,6 +103,7 @@ public sealed class SchedulingTools
         {
             var timeZone = await GetClinicTimeZoneAsync();
             var patients = await _authorizationRepository.ListAuthorizedPatientsAsync(_session.ContactId);
+            var names = MinimizeNames(patients);
             var nowUtc = _timeProvider.GetUtcNow().UtcDateTime;
 
             // O filtro de clínica e de pacientes autorizados é feito no banco.
@@ -110,7 +116,8 @@ public sealed class SchedulingTools
                     a.Status.ToString(),
                     FormatLocal(a.StartAt, timeZone),
                     FormatLocal(a.EndAt, timeZone),
-                    $"{a.Patient.FirstName} {a.Patient.LastName}",
+                    a.PatientId,
+                    names.GetValueOrDefault(a.PatientId) ?? PatientNames.First(a.Patient.FirstName),
                     a.Service.Name,
                     $"{a.Professional.FirstName} {a.Professional.LastName}"))
                 .ToList();
@@ -149,10 +156,11 @@ public sealed class SchedulingTools
         {
             await EnsureProfessionalOfClinicAsync(professionalId);
             var timeZone = await GetClinicTimeZoneAsync();
+            var cited = await FindCitedPatientsAsync();
 
             var appointment = await _book.ExecuteAsync(new BookAppointmentCommand(
                 patientId, _session.ContactId, professionalId, serviceId, ToUtc(inicio, timeZone),
-                ToolExecutionGuard.ReadIdempotencyKey(arguments)));
+                ToolExecutionGuard.ReadIdempotencyKey(arguments), cited.Keys.ToList()));
 
             return ToInfo(appointment, timeZone);
         });
@@ -191,6 +199,28 @@ public sealed class SchedulingTools
             await _cancel.ExecuteAsync(appointmentId, _session.ContactId);
             return "Consulta cancelada.";
         });
+
+    // Não é ferramenta: o servidor lê o que o paciente escreveu e reconhece de quem ele fala (PatientNames.FindCited).
+    internal async Task<IReadOnlyDictionary<Guid, string>> FindCitedPatientsAsync()
+    {
+        var patients = await _authorizationRepository.ListAuthorizedPatientsAsync(_session.ContactId);
+
+        return PatientNames.FindCited(
+            patients.Where(p => p.IsActive && p.ClinicId == _session.ClinicId).ToList(), _patientMessages);
+    }
+
+    // Não é ferramenta: quem escreve fala de um paciente que tem outro cadastro com o mesmo nome completo?
+    internal async Task<bool> CitesSameNameAsync(IReadOnlyList<string> messages)
+    {
+        var patients = await _authorizationRepository.ListAuthorizedPatientsAsync(_session.ContactId);
+
+        return PatientNames.CitesSameName(
+            patients.Where(p => p.IsActive && p.ClinicId == _session.ClinicId).ToList(), messages);
+    }
+
+    // As duas listagens usam o mesmo conjunto de pacientes, para o mesmo paciente ter sempre o mesmo nome.
+    private IReadOnlyDictionary<Guid, string> MinimizeNames(IEnumerable<Patient> patients) =>
+        PatientNames.Minimize(patients.Where(p => p.ClinicId == _session.ClinicId));
 
     // Erros de regra de negócio viram mensagem para o LLM; qualquer outro erro sobe normalmente.
     private static async Task<ToolResult<T>> RunAsync<T>(Func<Task<T>> action)
