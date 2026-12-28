@@ -1,0 +1,311 @@
+using System.Text.Json;
+using ClinicAgent.Application.Assistant;
+using ClinicAgent.Application.Services.Scheduling;
+using ClinicAgent.Application.UseCases.Appointments;
+using ClinicAgent.Domain.Entities;
+using ClinicAgent.Domain.Enums;
+using ClinicAgent.Tests.Unit.Application.Scheduling;
+
+namespace ClinicAgent.Tests.Unit.Application.Assistant;
+
+// O modelo falso faz o pior: ignora o prompt e manda um id válido de um homônimo. Quem impede é o backend, e o que se
+// confere é o banco e o Google Agenda, não a resposta.
+public class PatientIdentityTests
+{
+    private static readonly DateTime Tuesday9 = SchedulingTestContext.Local(SchedulingTestContext.Tuesday, 9);
+    private static readonly DateTime Tuesday14 = SchedulingTestContext.Local(SchedulingTestContext.Tuesday, 14);
+
+    private static Dictionary<string, object?> Book(object patient, int hour = 9) => new()
+    {
+        ["patientId"] = patient.ToString(), ["professionalId"] = "profissional-1", ["serviceId"] = "servico-1",
+        ["inicio"] = $"2026-12-08T{hour:00}:00"
+    };
+
+    private static BookAppointmentCommand Command(AssistantTestContext ctx, Patient patient) => new(
+        patient.PatientId, ctx.Scheduling.Contact.ContactId, ctx.Scheduling.Professional.ProfessionalId,
+        ctx.Scheduling.Service.ServiceId, Tuesday9);
+
+    private static string LastResult(AssistantTestContext ctx) =>
+        ((JsonElement)ctx.Model.ToolResultsInLastCall().Last().Result!).GetProperty("error").GetString()!;
+
+    private static async Task AssertNothingHappenedAsync(AssistantTestContext ctx)
+    {
+        Assert.Empty(await ctx.AppointmentsAsync());
+        Assert.Equal(0, ctx.Scheduling.Calendar.Calls);
+        Assert.Empty(ctx.Scheduling.Calendar.Events);
+    }
+
+    [Theory]
+    [InlineData("paciente-1", "É para o João, terça às 9h")]
+    [InlineData("paciente-2", "É para o João, terça às 9h")]
+    [InlineData("paciente-1", "É para o João Pereira, terça às 9h")] // o nome inteiro também serve para os dois
+    [InlineData("paciente-2", "É para o João Pereira, terça às 9h")]
+    public async Task IdenticalNames_WhicheverTheModelChooses_ShouldNotBook(string chosen, string message)
+    {
+        await using var ctx = await AssistantTestContext.CreateAsync();
+        var joaos = new[] { await ctx.AddPatientAsync("João", "Pereira"), await ctx.AddPatientAsync("João", "Pereira") };
+        ctx.Model.CallTool("MarcarConsulta", Book(chosen)).Reply("Reservei para o João, terça às 9h!");
+
+        var result = await ctx.SendAsync(message);
+
+        await AssertNothingHappenedAsync(ctx);
+        Assert.Matches($"{chosen} e |e {chosen} ", ctx.Model.Calls[0].Messages[0].Text); // era mesmo um dos dois
+        Assert.Equal(PatientIdentity.IndistinguishableMessage, LastResult(ctx));
+        Assert.Equal(ToolExecutionStatus.Failed, Assert.Single(await ctx.ExecutionsAsync()).Status);
+
+        // O texto falso do modelo não chega ao paciente, e a recepção assume.
+        Assert.Equal((HandleChatMessageUseCase.PatientNotIdentifiedReply, true, ConversationStatus.Human),
+            (result.Reply, result.HandedOffNow, result.Status));
+        Assert.Equal(HandleChatMessageUseCase.PatientNotIdentifiedReason, (await ctx.ConversationAsync()).HandoffReason);
+        Assert.All(joaos, joao => Assert.DoesNotContain(joao.PatientId.ToString(), LastResult(ctx)));
+        Assert.DoesNotContain("Pereira", LastResult(ctx) + result.Reply);
+    }
+
+    [Theory]
+    [InlineData("João", "Pereira", "JOAO", "PEREIRA")]
+    [InlineData("João", "Pereira", " joão ", "  Pereira ")]
+    [InlineData("João", "da Silva", "João", "Silva")]
+    [InlineData("João Pedro", "Lima", "João", "Pedro  Lima")]
+    public async Task EquivalentNames_ShouldCountAsIdentical(string firstA, string lastA, string firstB, string lastB)
+    {
+        await using var ctx = await AssistantTestContext.CreateAsync();
+        var a = await ctx.AddPatientAsync(firstA, lastA);
+        var b = await ctx.AddPatientAsync(firstB, lastB);
+
+        foreach (var patient in new[] { a, b })
+        {
+            // Nem dizer que o paciente foi citado resolve: o nome é o mesmo.
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => ctx.Scheduling.Book.ExecuteAsync(
+                Command(ctx, patient) with { CitedPatients = [patient.PatientId] }));
+            Assert.Equal(PatientIdentity.IndistinguishableMessage, error.Message);
+        }
+
+        await AssertNothingHappenedAsync(ctx);
+    }
+
+    [Fact]
+    public async Task RepeatingTheAmbiguousAttempt_ShouldNeverHaveAnEffect()
+    {
+        await using var ctx = await AssistantTestContext.CreateAsync();
+        await ctx.AddPatientAsync("João", "Pereira");
+        await ctx.AddPatientAsync("João", "Pereira");
+        ctx.Model
+            .CallTool("MarcarConsulta", Book("paciente-1")).CallTool("MarcarConsulta", Book("paciente-1"))
+            .CallTool("MarcarConsulta", Book("paciente-2")).CallTool("MarcarConsulta", Book("paciente-2", 14))
+            .Reply("Pronto.");
+
+        var first = await ctx.SendAsync("Marca para o João", messageId: "m1");
+        var calls = ctx.Model.Calls.Count;
+        var repeated = await ctx.SendAsync("Marca para o João", messageId: "m1");
+        var insisted = await ctx.SendAsync("Pode marcar", messageId: "m2");
+
+        await AssertNothingHappenedAsync(ctx);
+        Assert.Equal(first.Reply, repeated.Reply);
+        Assert.Null(insisted.Reply); // a conversa está com a clínica
+        Assert.Equal(calls, ctx.Model.Calls.Count);
+        Assert.All(await ctx.ExecutionsAsync(), e => Assert.Equal(ToolExecutionStatus.Failed, e.Status));
+    }
+
+    [Fact]
+    public async Task ModelFailingAfterTheBlock_ShouldStillHandOff()
+    {
+        await using var ctx = await AssistantTestContext.CreateAsync();
+        await ctx.AddPatientAsync("João", "Pereira");
+        await ctx.AddPatientAsync("João", "Pereira");
+        ctx.Model.CallTool("MarcarConsulta", Book("paciente-1")).Throw(new HttpRequestException("fora do ar"));
+
+        var result = await ctx.SendAsync("Marca para o João");
+
+        await AssertNothingHappenedAsync(ctx);
+        Assert.Equal((HandleChatMessageUseCase.PatientNotIdentifiedReply, ConversationStatus.Human), (result.Reply, result.Status));
+    }
+
+    // João Silva e João Costa: dá para diferenciar, mas só se o paciente disser de quem fala.
+    [Theory]
+    [InlineData("Marca para o João terça às 9h", null)]
+    [InlineData("Para o João, a partir das 9h. Pode ser outro dia?", null)]
+    [InlineData("É para o João Pereira", null)] // ninguém com esse sobrenome
+    [InlineData("É para o João Costa", "Costa")]
+    [InlineData("é pro joao costa", "Costa")]
+    [InlineData("Para o João C.", "Costa")] // como o assistente oferece
+    [InlineData("Para o João S.", "Silva")]
+    [InlineData("É o Costa", "Costa")]
+    public async Task Namesakes_ShouldBookOnlyForTheOneThePatientNamed(string message, string? named)
+    {
+        await using var ctx = await AssistantTestContext.CreateAsync();
+        var patients = new[] { await ctx.AddPatientAsync("João", "Silva"), await ctx.AddPatientAsync("João", "Costa") };
+
+        // O modelo tenta os dois: primeiro o errado.
+        foreach (var patient in patients.OrderBy(p => p.LastName == named))
+            ctx.Model.CallTool("MarcarConsulta", Book(patient.PatientId, patient.LastName == named ? 9 : 14));
+
+        ctx.Model.Reply("De qual João você está falando?");
+
+        var result = await ctx.SendAsync(message);
+
+        Assert.Equal(ConversationStatus.Assistant, result.Status); // o assistente ainda pode perguntar
+        Assert.Contains(PatientIdentity.NotIdentifiedMessage,
+            ctx.Model.ToolResultsInLastCall().Select(r => ((JsonElement)r.Result!).TryGetProperty("error", out var e) ? e.GetString() : null));
+
+        if (named is null)
+            await AssertNothingHappenedAsync(ctx);
+        else
+            Assert.Equal((patients.Single(p => p.LastName == named).PatientId, AppointmentStatus.Pending),
+                (await ctx.AppointmentsAsync()).Select(a => (a.PatientId, a.Status)).Single());
+    }
+
+    [Fact]
+    public async Task Namesakes_AfterThePatientAnswers_ShouldBook()
+    {
+        await using var ctx = await AssistantTestContext.CreateAsync();
+        await ctx.AddPatientAsync("João", "Silva");
+        var costa = await ctx.AddPatientAsync("João", "Costa");
+        ctx.Model.CallTool("MarcarConsulta", Book(costa.PatientId)).Reply("João S. ou João C.?")
+            .CallTool("MarcarConsulta", Book(costa.PatientId)).Reply("Reservei terça às 9h. Confirma?");
+
+        await ctx.SendAsync("Marca para o João terça às 9h");
+        await AssertNothingHappenedAsync(ctx);
+        await ctx.SendAsync("João C.");
+
+        Assert.Equal(costa.PatientId, Assert.Single(await ctx.AppointmentsAsync()).PatientId);
+    }
+
+    [Fact]
+    public async Task Namesakes_ShouldFollowTheLastOneThePatientNamed()
+    {
+        await using var ctx = await AssistantTestContext.CreateAsync();
+        var silva = await ctx.AddPatientAsync("João", "Silva");
+        var costa = await ctx.AddPatientAsync("João", "Costa");
+        ctx.Model.Reply("Certo.").CallTool("MarcarConsulta", Book(silva.PatientId)).CallTool("MarcarConsulta", Book(costa.PatientId, 14))
+            .Reply("Reservei.");
+
+        await ctx.SendAsync("Quero marcar para o João Silva");
+        await ctx.SendAsync("Aliás, é para o João Costa");
+
+        Assert.Equal(costa.PatientId, Assert.Single(await ctx.AppointmentsAsync()).PatientId);
+    }
+
+    // O nome do pai cabe inteiro no do filho.
+    [Theory]
+    [InlineData("Marca para o João", null)]
+    [InlineData("Marca para o João Pereira", "João")]
+    [InlineData("Marca para o João Pedro", "João Pedro")]
+    [InlineData("Marca para o João Pedro Pereira", "João Pedro")]
+    public async Task ParentAndChildWithSimilarNames_ShouldBeToldApart(string message, string? named)
+    {
+        await using var ctx = await AssistantTestContext.CreateAsync();
+        var patients = new[] { await ctx.AddPatientAsync("João", "Pereira"), await ctx.AddPatientAsync("João Pedro", "Pereira") };
+
+        foreach (var patient in patients.OrderBy(p => p.FirstName == named))
+            ctx.Model.CallTool("MarcarConsulta", Book(patient.PatientId, patient.FirstName == named ? 9 : 14));
+
+        ctx.Model.Reply("Certo.");
+
+        await ctx.SendAsync(message);
+
+        Assert.Equal(patients.Where(p => p.FirstName == named).Select(p => p.PatientId),
+            (await ctx.AppointmentsAsync()).Select(a => a.PatientId));
+    }
+
+    [Theory]
+    [InlineData("outro contato")]
+    [InlineData("outra clínica")]
+    [InlineData("cadastro inativo")]
+    public async Task SameNameOutOfReach_ShouldNotBlock(string where)
+    {
+        await using var ctx = await AssistantTestContext.CreateAsync();
+        var s = ctx.Scheduling;
+        var joao = await ctx.AddPatientAsync("João", "Pereira");
+
+        if (where == "outro contato")
+        {
+            await ctx.AddContactWithAppointmentAsync(Tuesday14); // João Pereira, de outro telefone
+        }
+        else if (where == "outra clínica")
+        {
+            var clinic = new Clinic("Outra Clínica", "+5511000000001", "Rua B, 200");
+            s.Context.Add(clinic);
+            await s.Context.SaveChangesAsync();
+            await ctx.AddPatientAsync("João", "Pereira", clinic.ClinicId);
+        }
+        else
+        {
+            var old = await ctx.AddPatientAsync("João", "Pereira");
+            s.Context.Entry(old).Property(p => p.IsActive).CurrentValue = false;
+            await s.Context.SaveChangesAsync();
+        }
+
+        ctx.Model.CallTool("MarcarConsulta", Book(joao.PatientId)).Reply("Reservei terça às 9h. Confirma?");
+
+        await ctx.SendAsync("Marca para o João terça às 9h");
+
+        Assert.Equal(AppointmentStatus.Pending, (await ctx.AppointmentsAsync()).Single(a => a.PatientId == joao.PatientId).Status);
+    }
+
+    // A clínica continua sendo conferida: o id do homônimo de outra clínica não marca nada nesta.
+    [Fact]
+    public async Task NamesakeOfAnotherClinic_ShouldNotBeBookable()
+    {
+        await using var ctx = await AssistantTestContext.CreateAsync();
+        var clinic = new Clinic("Outra Clínica", "+5511000000001", "Rua B, 200");
+        ctx.Scheduling.Context.Add(clinic);
+        await ctx.Scheduling.Context.SaveChangesAsync();
+        await ctx.AddPatientAsync("João", "Pereira");
+        var elsewhere = await ctx.AddPatientAsync("João", "Pereira", clinic.ClinicId);
+        ctx.Model.CallTool("MarcarConsulta", Book(elsewhere.PatientId)).Reply("Não consegui.");
+
+        await ctx.SendAsync("Marca para o João Pereira");
+
+        await AssertNothingHappenedAsync(ctx);
+    }
+
+    [Theory]
+    [InlineData("ConfirmarConsulta")]
+    [InlineData("RemarcarConsulta")]
+    [InlineData("CancelarConsulta")]
+    public async Task ExistingAppointment_WithIdenticalNames_ShouldStillBeChanged(string tool)
+    {
+        await using var ctx = await AssistantTestContext.CreateAsync();
+        var a = await ctx.AddPatientAsync("João", "Pereira");
+        var b = await ctx.AddPatientAsync("João", "Pereira");
+        var untouched = await ctx.BookForAsync(a, Tuesday9);
+        var target = await ctx.BookForAsync(b, Tuesday14, confirm: tool != "ConfirmarConsulta");
+        var arguments = new Dictionary<string, object?> { ["appointmentId"] = "consulta-2" }; // em ordem de horário
+
+        if (tool == "RemarcarConsulta")
+            arguments["novoInicio"] = "2026-12-08T16:00";
+
+        ctx.Model.CallTool(tool, arguments).Reply("Certo.");
+
+        var result = await ctx.SendAsync("A consulta das 14h: pode cancelar, remarcar ou confirmar");
+
+        var appointments = await ctx.AppointmentsAsync();
+        Assert.Equal(ConversationStatus.Assistant, result.Status);
+        Assert.Equal(AppointmentStatus.Confirmed, appointments.Single(x => x.AppointmentId == untouched.AppointmentId).Status);
+        Assert.All(appointments.Where(x => x.AppointmentId != untouched.AppointmentId), x => Assert.Equal(b.PatientId, x.PatientId));
+
+        var (expected, events) = tool switch
+        {
+            "ConfirmarConsulta" => (AppointmentStatus.Confirmed, 2),
+            "RemarcarConsulta" => (AppointmentStatus.Rescheduled, 2),
+            _ => (AppointmentStatus.Cancelled, 1)
+        };
+        Assert.Equal(expected, appointments.Single(x => x.AppointmentId == target.AppointmentId).Status);
+        Assert.Equal(events, ctx.Scheduling.Calendar.Events.Count);
+    }
+
+    // Um caminho novo que esqueça de informar quem identificou o paciente fica bloqueado, não liberado.
+    [Fact]
+    public async Task BookingWithoutIdentification_ShouldBeRefusedByDefault_AndAllowedToStaff()
+    {
+        await using var ctx = await AssistantTestContext.CreateAsync();
+        var joao = await ctx.AddPatientAsync("João", "Pereira");
+        await ctx.AddPatientAsync("João", "Pereira");
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => ctx.Scheduling.Book.ExecuteAsync(Command(ctx, joao)));
+        await AssertNothingHappenedAsync(ctx);
+
+        await ctx.Scheduling.Book.ExecuteAsync(Command(ctx, joao) with { ChosenByStaff = true });
+        Assert.Equal(joao.PatientId, Assert.Single(await ctx.AppointmentsAsync()).PatientId);
+    }
+}

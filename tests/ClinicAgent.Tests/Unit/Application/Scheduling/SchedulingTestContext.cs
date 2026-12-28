@@ -177,11 +177,16 @@ public sealed class FakeCalendarService : ICalendarService
 
     public int CreateCalls { get; private set; }
 
+    // Qualquer acesso ao Google Agenda, inclusive só para ler os horários ocupados.
+    public int Calls { get; private set; }
+
     // Simula o Google Agenda fora do ar.
     public bool Unavailable { get; set; }
 
     private void ThrowIfUnavailable()
     {
+        Calls++;
+
         if (Unavailable)
             throw new CalendarUnavailableException("Google Agenda fora do ar (teste).");
     }

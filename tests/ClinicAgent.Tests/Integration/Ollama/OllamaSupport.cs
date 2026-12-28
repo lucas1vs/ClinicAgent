@@ -212,7 +212,7 @@ public sealed class OllamaApiFactory : SqlServerApiFactory
 
     public async Task<Patient> AddChildAsync(string firstName = "Pedro", string lastName = "Silva")
     {
-        var child = NewPatient(firstName, lastName, $"hmac-{firstName}-{lastName}".ToLowerInvariant(), new DateOnly(2016, 3, 2));
+        var child = NewPatient(firstName, lastName, $"hmac-{Guid.NewGuid():N}", new DateOnly(2016, 3, 2));
         await ExecuteAsync(async db =>
         {
             db.AddRange(child, Authorize(child));

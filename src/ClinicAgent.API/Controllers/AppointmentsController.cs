@@ -24,7 +24,8 @@ public sealed class AppointmentsController : ControllerBase
         return appointment is null ? NotFound() : Ok(AppointmentResponse.From(appointment));
     }
 
-    // Reserva o horário por 30 minutos (status Pending).
+    // Reserva o horário por 30 minutos (status Pending). Só a equipe usa esta rota: é ela quem resolve cadastros com o mesmo
+    // nome, que o assistente não pode marcar.
     [HttpPost]
     [ProducesResponseType(typeof(AppointmentResponse), StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
@@ -37,7 +38,8 @@ public sealed class AppointmentsController : ControllerBase
             request.ContactId,
             request.ProfessionalId,
             request.ServiceId,
-            request.StartAt));
+            request.StartAt,
+            ChosenByStaff: true));
 
         return CreatedAtAction(
             nameof(GetById),

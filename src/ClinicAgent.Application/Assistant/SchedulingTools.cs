@@ -19,6 +19,7 @@ public sealed class SchedulingTools
     private const int MaxDaysPerSearch = 7;
 
     private readonly AssistantSession _session;
+    private readonly IReadOnlyList<string> _patientMessages;
     private readonly IClinicRepository _clinicRepository;
     private readonly IServiceRepository _serviceRepository;
     private readonly IProfessionalRepository _professionalRepository;
@@ -33,6 +34,7 @@ public sealed class SchedulingTools
 
     public SchedulingTools(
         AssistantSession session,
+        IReadOnlyList<string> patientMessages,
         IClinicRepository clinicRepository,
         IServiceRepository serviceRepository,
         IProfessionalRepository professionalRepository,
@@ -46,6 +48,7 @@ public sealed class SchedulingTools
         TimeProvider timeProvider)
     {
         _session = session;
+        _patientMessages = patientMessages;
         _clinicRepository = clinicRepository;
         _serviceRepository = serviceRepository;
         _professionalRepository = professionalRepository;
@@ -153,10 +156,11 @@ public sealed class SchedulingTools
         {
             await EnsureProfessionalOfClinicAsync(professionalId);
             var timeZone = await GetClinicTimeZoneAsync();
+            var cited = await FindCitedPatientsAsync();
 
             var appointment = await _book.ExecuteAsync(new BookAppointmentCommand(
                 patientId, _session.ContactId, professionalId, serviceId, ToUtc(inicio, timeZone),
-                ToolExecutionGuard.ReadIdempotencyKey(arguments)));
+                ToolExecutionGuard.ReadIdempotencyKey(arguments), cited.Keys.ToList()));
 
             return ToInfo(appointment, timeZone);
         });
@@ -197,12 +201,12 @@ public sealed class SchedulingTools
         });
 
     // Não é ferramenta: o servidor lê o que o paciente escreveu e reconhece de quem ele fala (PatientNames.FindCited).
-    internal async Task<IReadOnlyDictionary<Guid, string>> FindCitedPatientsAsync(IEnumerable<string> patientMessages)
+    internal async Task<IReadOnlyDictionary<Guid, string>> FindCitedPatientsAsync()
     {
         var patients = await _authorizationRepository.ListAuthorizedPatientsAsync(_session.ContactId);
 
         return PatientNames.FindCited(
-            patients.Where(p => p.IsActive && p.ClinicId == _session.ClinicId).ToList(), patientMessages);
+            patients.Where(p => p.IsActive && p.ClinicId == _session.ClinicId).ToList(), _patientMessages);
     }
 
     // As duas listagens usam o mesmo conjunto de pacientes, para o mesmo paciente ter sempre o mesmo nome.

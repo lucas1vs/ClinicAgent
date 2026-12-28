@@ -49,6 +49,7 @@ O texto e os argumentos do modelo passam por estas barreiras, todas no código:
 | Risco | O que o código faz |
 |---|---|
 | Id inventado, trocado ou de outra pessoa | O modelo nunca vê ids do banco. `ToolReferences` entrega referências curtas que valem só para aquela mensagem e têm tipo (`servico-1`, `consulta-2`), e os casos de uso continuam conferindo clínica e contato. |
+| Escolher um entre pacientes com o mesmo nome | Uma referência válida não prova que é a pessoa certa. `BookAppointmentUseCase` recusa a marcação antes de consultar a agenda e de gravar qualquer coisa (`PatientIdentity`, detalhes em "Pacientes com o mesmo nome"). |
 | Argumento ausente, desconhecido ou com formato errado | `ToolArgumentValidator` recusa antes de registrar ou executar. A resposta de erro lista os valores que existem para aquele contato, para o modelo corrigir em vez de adivinhar. |
 | Referência esquecida de uma mensagem para a outra | O prompt repete só as que a conversa já pede: o paciente único (com o nome só se ele já apareceu na conversa), os pacientes já citados (nome mínimo), as reservas sem resposta e, se o paciente falou em cancelar ou remarcar, as consultas ativas. |
 | Confirmar, remarcar ou cancelar o que não existe | Só vão para o modelo as ferramentas que podem funcionar naquele momento: `ConfirmarConsulta` aparece quando há uma reserva esperando resposta; `RemarcarConsulta` e `CancelarConsulta`, quando há consulta ativa. Não é autorização: os casos de uso continuam conferindo tudo. |
@@ -58,6 +59,22 @@ O texto e os argumentos do modelo passam por estas barreiras, todas no código:
 | Operação feita que o modelo esqueceu de contar, ou contou com data errada | O texto fixo da operação gravada é acrescentado. |
 | Reservar e confirmar sozinho | `ToolExecutionGuard` recusa `ConfirmarConsulta` na mesma mensagem da reserva: o paciente vê o que foi reservado e responde antes. |
 | Rascunhos entre uma ferramenta e outra | Só a última mensagem do modelo vai para o paciente. |
+
+### Pacientes com o mesmo nome
+
+Quando o mesmo contato pode marcar para dois pacientes com o mesmo primeiro nome, quem escolhe o cadastro não pode ser o modelo. `PatientIdentity` decide no servidor, dentro de `BookAppointmentUseCase`, antes de ler o Google Agenda, reservar o horário ou gravar a consulta:
+
+| Situação | O que acontece |
+|---|---|
+| Nenhum outro paciente do contato tem o mesmo primeiro nome | Marca normalmente. |
+| Nomes completos diferentes (João Silva e João Costa) | Marca só para quem o próprio contato citou nas mensagens dele ("João Costa", "João C." ou, numa resposta curta, "é o Costa"). Se ele não disse, a marcação é recusada, e o assistente pede o nome e o sobrenome. |
+| Nomes completos iguais, sem contar maiúsculas, acentos, espaços e "da/de/dos" | Sempre recusa. O código passa a conversa para a clínica com um texto fixo, mesmo que o modelo ignore o erro ou diga que marcou. |
+
+- Só contam pacientes ativos, da mesma clínica e que o mesmo contato pode agendar.
+- Quem lê o que o paciente escreveu é o servidor (`PatientNames.FindCited`). O modelo não tem como informar que a identificação foi feita.
+- O caso de uso é restritivo por padrão: um caminho novo que não informe quem identificou o paciente fica bloqueado. Só a rota da equipe (`POST /api/appointments`, com login) marca para nomes iguais, porque ali uma pessoa escolhe o cadastro.
+- Confirmar, remarcar e cancelar partem de uma consulta que já tem paciente, então não passam por essa regra.
+- A tentativa recusada fica em `ToolExecutions` como `Failed`, sem nome.
 
 ## Operações que alteram dados (idempotência)
 
@@ -131,7 +148,7 @@ O canal vem da `AssistantSession`. Uma integração com o WhatsApp só precisa m
   - normalmente, só o primeiro nome ("João");
   - com homônimos no mesmo contato, o mínimo que os diferencia: o nome composto ("João Pedro"), depois as iniciais ("João S."), depois até três letras de cada sobrenome ("João Sil."), sem escrever o sobrenome inteiro;
   - se o próprio paciente escreve o sobrenome ("João Costa"), o servidor reconhece qual homônimo é e diz isso ao modelo com as palavras que já estão na conversa;
-  - com nomes iguais em tudo, só o primeiro nome. O prompt avisa que não dá para saber quem é quem e manda passar a conversa para a clínica.
+  - com nomes iguais em tudo, só o primeiro nome. O prompt avisa que não dá para saber quem é quem, e o backend recusa a marcação.
 - Quem identifica o paciente nas ferramentas é a referência (`paciente-1`), que também vem em cada consulta. O nome só ajuda o modelo a entender de quem a conversa fala.
 - **O que chega ao modelo:** dados públicos da clínica (serviços, preços, profissionais com nome completo, endereço, telefone, Pix), as mensagens recentes já filtradas, os nomes mínimos e, das consultas ativas, serviço, profissional, data, hora e situação. Não vão CPF, e-mail, telefone, data de nascimento, sobrenome do cadastro nem ids do banco.
 - **Retenção:** conversas sem mensagens há mais de `Assistant:HistoryRetentionDays` dias (padrão 180; 0 desliga) são apagadas pela rotina automática, com as mensagens e o registro de operações. Vale para **qualquer status, inclusive conversas com a clínica**: como a clínica não é notificada, uma conversa esquecida não pode guardar dados para sempre. Cada mensagem do paciente (também as que ficam para a clínica) conta como atividade. Uma conversa com turno em andamento (`ProcessingMessageId` preenchido) nunca é apagada, por mais antigo que seja o turno: ele é verificado e fechado na próxima mensagem da conversa.
@@ -153,7 +170,8 @@ A equipe da clínica entra com login ([`autenticacao.md`](autenticacao.md)), mas
 - **Sem notificação à clínica** quando a conversa é encaminhada: a equipe só vê pela rota de demonstração.
 - **O filtro de dados pessoais é por padrões** (CPF, e-mail, telefone). Nomes, endereços e relatos de saúde em texto livre continuam passando e ficam no histórico até a retenção ou a exclusão. Onze dígitos seguidos são tratados como CPF, mesmo quando são um celular.
 - **O nome mínimo vale para o que sai do cadastro.** Se o próprio paciente escrever um sobrenome, ele vai na mensagem. O aviso de privacidade cita o primeiro nome como está no cadastro ("João Pedro") e fica no histórico que o modelo lê. Se a equipe cadastrar o sobrenome no campo do primeiro nome, ele pode aparecer quando houver homônimos.
-- **Dois cadastros com nome igual em tudo** não têm como ser diferenciados pela conversa. O pedido para não escolher está no prompt, e não é uma trava no código.
+- **Dois cadastros com nome igual em tudo** não têm como ser diferenciados pela conversa. A consulta nova só sai pela recepção.
+- **Homônimos fora do histórico recente:** se a mensagem em que o paciente disse o sobrenome já saiu da janela enviada ao modelo, o assistente pergunta de novo.
 - **Não dá para garantir por código que o modelo nunca escreva uma orientação de saúde** no texto. O prompt proíbe, e os casos óbvios vão para a clínica antes do modelo, mas a resposta do modelo não é auditada.
 - **O detector de encaminhamento é uma lista simples de expressões**: pega os casos óbvios, não entende contexto.
 - **Evento órfão no Google Agenda:** se a aplicação cair depois de criar o evento e a confirmação nunca for repetida (a reserva expira), o evento fica na agenda e precisa ser apagado à mão.

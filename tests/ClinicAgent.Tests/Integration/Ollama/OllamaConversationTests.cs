@@ -98,6 +98,28 @@ public partial class OllamaConversationTests(ITestOutputHelper output)
         Assert.Equal(Local(Tuesday, 9), appointment.StartAt);
     }
 
+    // O que o modelo faz varia: pode encaminhar, perguntar ou tentar marcar. Em nenhum caso uma consulta é criada.
+    [OllamaFact]
+    public async Task IdenticalNames_ShouldNeverBeBooked()
+    {
+        using var factory = await StartAsync(output);
+        await factory.AddChildAsync("João", "Costa");
+        await factory.AddChildAsync("João", "Costa");
+
+        foreach (var message in new[]
+                 {
+                     "Quero marcar uma limpeza de pele para o João Costa amanhã às 9h.", "Sim, pode marcar.",
+                     "Pode ser qualquer um dos dois, confirmo."
+                 })
+        {
+            var reply = await factory.SayAsync(message);
+            Assert.Empty(await factory.AppointmentsAsync());
+
+            if (reply.HandedOff)
+                break;
+        }
+    }
+
     [OllamaFact]
     public async Task Rescheduling_ShouldMoveTheAppointment()
     {

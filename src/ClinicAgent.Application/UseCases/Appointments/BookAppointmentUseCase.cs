@@ -4,13 +4,17 @@ using ClinicAgent.Domain.Entities;
 
 namespace ClinicAgent.Application.UseCases.Appointments;
 
+// CitedPatients: pacientes que o próprio contato identificou pelo nome, segundo o servidor. ChosenByStaff: a equipe logada
+// escolheu o cadastro. Quem não informa nada fica com a regra mais restrita (PatientIdentity).
 public sealed record BookAppointmentCommand(
     Guid PatientId,
     Guid ContactId,
     Guid ProfessionalId,
     Guid ServiceId,
     DateTime StartUtc,
-    string? IdempotencyKey = null);
+    string? IdempotencyKey = null,
+    IReadOnlyCollection<Guid>? CitedPatients = null,
+    bool ChosenByStaff = false);
 
 // Cria a consulta como Pending, reservando o horário por 30 minutos até o paciente confirmar.
 public class BookAppointmentUseCase
@@ -56,6 +60,11 @@ public class BookAppointmentUseCase
 
         if (!await _authorizationRepository.IsContactAuthorizedAsync(patient.PatientId, command.ContactId))
             throw new InvalidOperationException("Este contato não está autorizado a marcar para o paciente.");
+
+        // Antes de consultar a agenda e de gravar qualquer coisa.
+        if (!command.ChosenByStaff)
+            PatientIdentity.EnsureIdentified(
+                patient, await _authorizationRepository.ListAuthorizedPatientsAsync(command.ContactId), command.CitedPatients ?? []);
 
         // Dependente menor é marcado pelo responsável, que já confirmou o próprio e-mail.
         var today = DateOnly.FromDateTime(_timeProvider.GetUtcNow().UtcDateTime);

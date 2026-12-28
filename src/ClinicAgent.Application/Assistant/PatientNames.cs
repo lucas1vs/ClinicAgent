@@ -1,14 +1,26 @@
+using System.Text;
+using System.Text.RegularExpressions;
 using ClinicAgent.Application.Services.Privacy;
 using ClinicAgent.Domain.Entities;
+using static ClinicAgent.Application.Services.Scheduling.PatientIdentity;
 
 namespace ClinicAgent.Application.Assistant;
 
 // O nome do paciente como o modelo vai ver: o mínimo que o diferencia dos outros do mesmo contato. Normalmente é só o
 // primeiro nome. O sobrenome nunca vai inteiro, só abreviado e só quando há homônimos. Quem identifica o paciente nas
 // ferramentas é a referência (ToolReferences); o nome serve para o modelo entender de quem a conversa fala.
-public static class PatientNames
+public static partial class PatientNames
 {
-    private static readonly string[] Particles = ["da", "das", "de", "do", "dos", "e"];
+    // Em volta do nome, numa resposta curta: "é para o Costa".
+    private static readonly string[] Fillers =
+        ["a", "e", "eh", "isso", "o", "para", "pra", "pro", "sim", "paciente", "sobrenome", "nome"];
+
+    [GeneratedRegex(@"[\p{L}\p{Nd}]+\.?")]
+    private static partial Regex WordPattern();
+
+    // "C." e "Sil.", como o assistente escreve. Sem o ponto, só uma letra que não seja também uma palavra ("João à tarde").
+    [GeneratedRegex(@"^(\p{Lu}\p{L}{0,2}\.|[b-df-np-zB-DF-NP-Z]\.?)$")]
+    private static partial Regex AbbreviationPattern();
 
     // Se dois cadastros têm o nome igual em tudo, os dois ficam com o mesmo nome mínimo: mandar mais não ajudaria.
     public static IReadOnlyDictionary<Guid, string> Minimize(IEnumerable<Patient> patients)
@@ -21,48 +33,91 @@ public static class PatientNames
             .MinBy(option => option.SharedBy).Form);
     }
 
-    // Os pacientes que quem escreve já citou com sobrenome, como foram citados ("João Costa"). Serve para dizer ao modelo
-    // qual homônimo é, sem mandar nada que ele já não leia na conversa. Se o texto serve para mais de um, não vale.
+    // Os pacientes que quem escreve identificou com mais que o primeiro nome, como foram citados ("João Costa"). Entre
+    // homônimos vale a mensagem mais nova que cita algum deles. Se o texto serve para mais de um, não identifica ninguém.
+    // Diz ao modelo qual homônimo é, sem nada que ele já não leia na conversa, e ao agendamento se dá para marcar.
     public static IReadOnlyDictionary<Guid, string> FindCited(IReadOnlyCollection<Patient> patients, IEnumerable<string> messages)
     {
         var cited = new Dictionary<Guid, string>();
+        var newestFirst = messages.Reverse().Select(message => FindCited(patients, message)).ToList();
 
-        foreach (var words in messages.Select(m => PrivacyAnswerDetector.Normalize(m).Split(' ')))
+        foreach (var namesakes in patients.GroupBy(p => PrivacyAnswerDetector.Normalize(First(p.FirstName))))
         {
-            for (var i = 0; i < words.Length; i++)
+            foreach (var patient in namesakes)
             {
-                var best = patients
-                    .Select(p => (p.PatientId, First: First(p.FirstName), LastNames: ReadLastNames(p, words, i)))
-                    .Where(match => match.LastNames.Count > 0)
-                    .GroupBy(match => match.LastNames.Count)
-                    .MaxBy(group => group.Key)?.ToList();
+                var newest = newestFirst.FirstOrDefault(found => namesakes.Any(p => found.ContainsKey(p.PatientId)));
 
-                if (best is [var only])
-                    cited[only.PatientId] = $"{only.First} {string.Join(' ', only.LastNames)}";
+                if (newest is not null && newest.TryGetValue(patient.PatientId, out var name))
+                    cited[patient.PatientId] = name;
             }
         }
 
         return cited;
     }
 
-    // Os sobrenomes que vêm logo depois do primeiro nome, a partir da palavra start.
-    private static List<string> ReadLastNames(Patient patient, string[] words, int start)
+    private static Dictionary<Guid, string> FindCited(IReadOnlyCollection<Patient> patients, string message)
     {
+        var cited = new Dictionary<Guid, string>();
+        var words = WordPattern().Matches(message.Normalize(NormalizationForm.FormC)).Select(m => m.Value).ToList();
+
+        for (var i = 0; i < words.Count; i++)
+        {
+            var rest = words.Skip(i + 1).ToList();
+            AddBest(patients.Where(p => IsSame(words[i], First(p.FirstName))).Select(p => (p, ReadNames(p, rest))));
+        }
+
+        // A resposta é só o sobrenome: "Costa", "é o Costa". No meio de uma frase não vale: "outros dias" não é o João Dias.
+        if (cited.Count == 0)
+        {
+            var name = words.Where(w => !Fillers.Contains(PrivacyAnswerDetector.Normalize(w)) && !IsParticle(w)).ToList();
+            AddBest(patients.Select(p => (p, ReadNames(p, name))).Where(match => match.Item2.Count == name.Count));
+        }
+
+        return cited;
+
+        // Quem tem mais nomes citados. No empate, "João Pereira" é quem se chama só assim, e não o João Pedro Pereira.
+        void AddBest(IEnumerable<(Patient Patient, List<string> Names)> matches)
+        {
+            var best = matches.Where(m => m.Names.Count > 0).GroupBy(m => m.Names.Count).MaxBy(g => g.Key)?.ToList();
+
+            if (best is { Count: > 1 })
+                best = best.Where(m => m.Names.Count == OtherNames(m.Patient).Count).ToList();
+
+            if (best is [var only])
+                cited[only.Patient.PatientId] = $"{First(only.Patient.FirstName)} {string.Join(' ', only.Names)}";
+        }
+    }
+
+    // Os outros nomes do paciente que aparecem em sequência no começo do texto. Uma abreviação fica como foi escrita.
+    private static List<string> ReadNames(Patient patient, List<string> words)
+    {
+        var pending = OtherNames(patient);
         var found = new List<string>();
 
-        if (!IsSame(words[start], First(patient.FirstName)))
-            return found;
-
-        foreach (var word in words.Skip(start + 1))
+        foreach (var word in words)
         {
-            if (Words(patient.LastName).FirstOrDefault(w => !IsParticle(w) && IsSame(w, word)) is { } lastName)
-                found.Add(lastName);
-            else if (!IsParticle(word) && !(found.Count == 0 && Words(patient.FirstName).Skip(1).Any(w => IsSame(w, word))))
+            var match = pending.FirstOrDefault(name => IsSame(name, word)) ??
+                        (AbbreviationPattern().IsMatch(word)
+                            ? pending.FirstOrDefault(name => PrivacyAnswerDetector.Normalize(name)
+                                .StartsWith(PrivacyAnswerDetector.Normalize(word), StringComparison.Ordinal))
+                            : null);
+
+            if (match is not null)
+            {
+                pending.Remove(match);
+                found.Add(IsSame(match, word) ? match : word);
+            }
+            else if (!IsParticle(word))
+            {
                 break;
+            }
         }
 
         return found;
     }
+
+    private static List<string> OtherNames(Patient patient) =>
+        Words($"{patient.FirstName} {patient.LastName}").Skip(1).Where(word => !IsParticle(word)).ToList();
 
     public static string First(string name) => Words(name)[0];
 
@@ -83,11 +138,4 @@ public static class PatientNames
     private static string Abbreviate(string lastName, int letters) => string.Join(' ', Words(lastName)
         .Where(word => !IsParticle(word))
         .Select(word => $"{word[..Math.Clamp(letters, 1, Math.Max(1, word.Length - 1))]}."));
-
-    private static bool IsParticle(string word) => Particles.Contains(word, StringComparer.OrdinalIgnoreCase);
-
-    // "João" e "joao" são o mesmo nome para quem conversa.
-    private static bool IsSame(string a, string b) => PrivacyAnswerDetector.Normalize(a) == PrivacyAnswerDetector.Normalize(b);
-
-    private static string[] Words(string name) => name.Split(' ', StringSplitOptions.RemoveEmptyEntries);
 }

@@ -2,6 +2,7 @@ using System.Reflection;
 using ClinicAgent.Application.Abstractions.Persistence;
 using ClinicAgent.Application.Abstractions.Services;
 using ClinicAgent.Application.Services.Privacy;
+using ClinicAgent.Application.Services.Scheduling;
 using ClinicAgent.Application.UseCases.Privacy;
 using ClinicAgent.Domain.Entities;
 using ClinicAgent.Domain.Enums;
@@ -46,6 +47,10 @@ public sealed class HandleChatMessageUseCase
     public const string UnknownOutcomeReply =
         "Tive um problema técnico e não consegui confirmar se a sua solicitação foi concluída. " +
         "Não vou repetir nada automaticamente: passei sua conversa para a equipe da clínica, que vai verificar e responder por aqui.";
+    public const string PatientNotIdentifiedReply =
+        "Não consegui identificar com segurança para qual cadastro é a consulta que você pediu, então não reservei horário para ela. " +
+        "Passei sua conversa para a equipe da clínica, que vai ajudar por aqui.";
+    public const string PatientNotIdentifiedReason = "Marcar consulta: há mais de um cadastro com o mesmo nome";
     public const string UnknownOutcomeReason = "Operação com resultado desconhecido";
 
     // Ferramentas de agenda oferecidas ao modelo, em lista explícita.
@@ -225,18 +230,18 @@ public sealed class HandleChatMessageUseCase
 
         var history = await _conversations.ListRecentMessagesAsync(conversation.ConversationId, _options.MaxHistoryMessages);
 
-        var schedulingTools = _toolsFactory.Create(session);
-        var references = new ToolReferences();
         var lines = history.Append(turn)
             .Select(m => new AssistantPrompt.ChatLine(m.Role == MessageRole.Patient, m.Content, m.CreatedAt))
             .ToList();
+        var schedulingTools = _toolsFactory.Create(session, lines.Where(m => m.FromPatient).Select(m => m.Text).ToList());
+        var references = new ToolReferences();
         var data = new AssistantPrompt.Data(
             (await schedulingTools.ListarServicosAsync()).Data ?? [],
             (await schedulingTools.ListarProfissionaisAsync()).Data ?? [],
             (await schedulingTools.ListarPacientesAsync()).Data ?? [],
             (await schedulingTools.ListarMinhasConsultasAsync()).Data ?? [],
             lines,
-            await schedulingTools.FindCitedPatientsAsync(lines.Where(m => m.FromPatient).Select(m => m.Text)));
+            await schedulingTools.FindCitedPatientsAsync());
 
         var messages = new List<ChatMessage> { new(ChatRole.System, AssistantPrompt.Build(clinic, Now(), data, references)) };
         // Os avisos do sistema saem do histórico: o modelo os copiaria como se fossem dele, já desatualizados.
@@ -301,6 +306,12 @@ public sealed class HandleChatMessageUseCase
         var recovery = RecoveryReply.Build(executions);
         var nextSequence = await _conversations.GetLastSequenceAsync(conversation.ConversationId) + 1;
 
+        // Cadastros com o mesmo nome: só a recepção resolve, mesmo que o modelo não encaminhe ou diga outra coisa.
+        var patientNotIdentified = executions.Any(e => e.Error == PatientIdentity.IndistinguishableMessage);
+
+        if (patientNotIdentified && !conversation.IsWithHuman)
+            conversation.HandOffToHuman(PatientNotIdentifiedReason, Now());
+
         string reply;
         string? official = null;
         Func<Guid, Task>? onReplyCreated = null;
@@ -313,7 +324,7 @@ public sealed class HandleChatMessageUseCase
         else if (conversation.IsWithHuman)
         {
             // Encaminhado nesta resposta: o fluxo automático para aqui, com texto fixo.
-            reply = Join(recovery, HandoffReply);
+            reply = Join(recovery, patientNotIdentified ? PatientNotIdentifiedReply : HandoffReply);
         }
         else if (modelError is not null)
         {

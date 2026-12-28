@@ -125,11 +125,12 @@ public sealed class AssistantTestContext : IAsyncDisposable
         return patient;
     }
 
+    // Consulta já existente, marcada pela recepção.
     public async Task<Appointment> BookForAsync(Patient patient, DateTime startUtc, bool confirm = true)
     {
         var appointment = await Scheduling.Book.ExecuteAsync(new BookAppointmentCommand(
             patient.PatientId, Scheduling.Contact.ContactId, Scheduling.Professional.ProfessionalId,
-            Scheduling.Service.ServiceId, startUtc));
+            Scheduling.Service.ServiceId, startUtc, ChosenByStaff: true));
         return confirm
             ? await Scheduling.Confirm.ExecuteAsync(appointment.AppointmentId, Scheduling.Contact.ContactId)
             : appointment;
